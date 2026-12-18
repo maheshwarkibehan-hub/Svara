@@ -1,0 +1,8 @@
+Roman Hindi lexicon • Hindi subset of Dakshina by Roark et al. (2020), Google Research. CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.0/
+https://github.com/google-research-datasets/dakshina
+Training TSV mirror https://github.com/laxmipriyanalam/Translation
+Adaptation in ui/dakshina.js selects one common spelling per normalized Hindi token. The adapted lexicon retains CC BY-SA 4.0.
+English loanword mappings in ui/loan.js adapted from ByteKnot Labs Akshar lexicon v4 (2026), Apache 2.0. Reduced to Hindi and English spellings. https://github.com/byteknotlabsai/akshar/tree/main/data/english-words
+Optional SvaraAI directory uses Qwen3.5-2B, Apache 2.0, quantization Q4_K_M by Unsloth, and llama.cpp b13418 Windows x64 CPU binaries, MIT.
+https://huggingface.co/unsloth/Qwen3.5-2B-GGUF
+https://github.com/ggml-org/llama.cpp/releases/tag/b13418

@@ -1,0 +1,12 @@
+/target/
+/gen/
+/SvaraAI/
+/SvaraSpeech/
+*.wav
+*.raw
+*.dpapi
+*.gguf
+*.exe
+*.log
+.env*
+node_modules/

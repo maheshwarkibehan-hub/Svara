@@ -1,0 +1,199 @@
+@font-face {
+  font-family: Manrope;
+  src: url(font.woff2);
+  font-weight: 200 800;
+}
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  background: transparent !important;
+  color: #fafaf9;
+  font:
+    600 13px Manrope,
+    "Nirmala UI",
+    sans-serif;
+  overflow: hidden;
+  user-select: none;
+}
+#bar {
+  position: absolute;
+  bottom: 17px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 405px;
+  background:
+    radial-gradient(ellipse at 5% -60%, #673b2b, transparent 65%),
+    linear-gradient(130deg, #262523, #181818);
+  box-shadow:
+    0 6px 16px #150d082b,
+    inset 0 1px #ffffff26;
+  border: 1px solid #ffffff16;
+  border-radius: 22px;
+  padding: 11px 15px 13px;
+  overflow: hidden;
+  transform-origin: 50% 90%;
+  transition:
+    width 0.24s cubic-bezier(0.22, 0.8, 0.18, 1),
+    border-radius 0.22s;
+}
+header,
+footer,
+button,
+#waves {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+header img {
+  width: 26px;
+  margin: -2px;
+}
+strong {
+  font-size: 13px;
+  letter-spacing: 0.05px;
+}
+small {
+  margin-left: auto;
+  color: #c9c8c6;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+#body {
+  font-weight: 520;
+  font-size: 15px;
+  line-height: 1.45;
+  margin: 6px 1px 10px;
+  color: #f9f7f5;
+  max-height: 49px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+#body:empty,
+footer:empty {
+  display: none;
+}
+button {
+  border: none;
+  font: inherit;
+  cursor: pointer;
+  color: white;
+  border-radius: 17px;
+  background: #ffffff14;
+  padding: 0 12px;
+  height: 29px;
+  font-size: 12px;
+  gap: 6px;
+}
+button:hover {
+  background: #ffffff30;
+}
+button svg {
+  height: 14px;
+  width: 14px;
+}
+#cancel {
+  width: 25px;
+  height: 25px;
+  padding: 0;
+  justify-content: center;
+  background: transparent;
+  color: #e3ded8;
+}
+#cancel:hover {
+  background: #ffffff22;
+}
+#cancel svg {
+  width: 17px;
+  height: 17px;
+}
+footer {
+  justify-content: flex-end;
+}
+footer button:last-child {
+  background: #faf7f5;
+  color: #201f1e;
+  font-weight: 760;
+}
+footer button:last-child:hover {
+  background: #ffdecd;
+}
+#bar[data-mode="listen"] {
+  width: 345px;
+  border-radius: 25px;
+  padding: 13px 15px;
+}
+#bar[data-mode="listen"] #body {
+  margin: 6px 0 0;
+  height: 35px;
+  overflow: hidden;
+}
+#waves {
+  height: 34px;
+  gap: 3px;
+  justify-content: center;
+}
+#waves b {
+  display: block;
+  width: 3px;
+  border-radius: 5px;
+  background: #ff7041;
+  transition: height 80ms linear;
+}
+#bar[data-mode="listen"] footer {
+  position: absolute;
+  right: 15px;
+  bottom: 16px;
+}
+#bar[data-mode="listen"] #waves {
+  width: 228px;
+}
+#line {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  height: 3px;
+  background: linear-gradient(90deg, #ff9e5a, #ff4b21);
+  border-radius: 9px;
+}
+#bar[data-mode="ok"] {
+  width: 256px;
+  padding: 13px 16px;
+}
+
+#bar[data-mode="busy"] img {
+  animation: spin 1.8s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+#bar[data-mode="busy"] #line {
+  width: 38% !important;
+  animation: scan 1.25s ease-in-out infinite;
+}
+@keyframes scan {
+  from {
+    transform: translateX(-110%);
+  }
+  to {
+    transform: translateX(370%);
+  }
+}
+button {
+  transition:
+    background 0.15s,
+    transform 0.15s;
+}
+button:active {
+  transform: scale(0.93);
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

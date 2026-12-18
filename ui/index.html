@@ -1,0 +1,338 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Svara</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <aside>
+      <div class="brand">
+        <img src="logo.png" alt="" />Svara<small class="build">0.4</small>
+      </div>
+      <nav>
+        <button class="active" data-go="studio">
+          <i data-i="audio-lines"></i>Dictation</button
+        ><button data-go="history"><i data-i="history"></i>History</button
+        ><button data-go="dictionary">
+          <i data-i="book-open"></i>Dictionary
+        </button>
+      </nav>
+      <div class="bottom">
+        <button data-go="settings"><i data-i="settings"></i>Settings</button
+        ><button data-go="guide">
+          <i data-i="circle-help"></i>Quick guide
+        </button>
+        <div class="private">
+          <i data-i="shield-check"></i>
+          <div><b>On-device</b><small>Audio stays private</small></div>
+        </div>
+      </div>
+    </aside>
+    <main>
+      <section id="studio">
+        <header>
+          <h1>Dictation</h1>
+          <div class="actions">
+            <button class="outline" id="hands" title="Headset controls">
+              <i data-i="headphones"></i>Hands-free</button
+            ><button class="outline" id="import">
+              <i data-i="upload"></i>Import audio</button
+            ><input type="file" id="file" accept="audio/*" hidden />
+          </div>
+        </header>
+        <div class="hero">
+          <canvas></canvas>
+          <div class="top">
+            <label class="language"
+              ><i data-i="languages"></i
+              ><span id="langtext">Speak Hindi + English</span
+              ><i data-i="chevron-down"></i
+              ><select id="lang" aria-label="Recognition language">
+                <option value="hi">Speak Hindi + English</option>
+                <option value="en">English</option>
+              </select></label
+            >
+            <span class="timer"
+              ><span id="lamp"></span><span id="time">00:00</span></span
+            >
+          </div>
+          <div class="middle">
+            <button
+              id="mic"
+              aria-label="Start dictation"
+              title="Start dictation"
+            >
+              <i data-i="mic"></i>
+            </button>
+          </div>
+          <div class="hint" id="hint"></div>
+        </div>
+        <div class="subhead">
+          <div class="actions">
+            <h2>Transcript</h2>
+            <select
+              id="output"
+              title="Written language"
+              aria-label="Written language"
+            >
+              <option value="roman">Hinglish · ABC</option>
+              <option value="en">English · AI</option>
+              <option value="native">As spoken</option>
+            </select>
+          </div>
+          <div class="tabs">
+            <button id="original">Original</button
+            ><button id="clean" class="selected">
+              <i data-i="wand-sparkles"></i>Clean
+            </button>
+          </div>
+        </div>
+        <div class="editor">
+          <textarea
+            spellcheck="false"
+            aria-label="Transcript"
+            placeholder="Your words will appear here…"
+          ></textarea>
+          <div class="tools">
+            <div class="actions">
+              <button
+                id="refine"
+                title="Turn a rambling transcript into a concise message"
+              >
+                <i data-i="wand-sparkles"></i>AI Rewrite</button
+              ><span id="count">0 words</span>
+            </div>
+            <div class="actions">
+              <button title="Reset edits" id="reset" hidden class="icon">
+                <i data-i="rotate-ccw"></i>
+              </button>
+              <button class="icon" title="Clear transcript" id="clear">
+                <i data-i="trash-2"></i>
+              </button>
+              <div class="line"></div>
+              <button id="copy" class="primary">
+                <i data-i="copy"></i>Copy text</button
+              ><button id="insert" hidden class="primary">
+                <i data-i="corner-down-left"></i>Insert
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+      <section id="history" hidden>
+        <header>
+          <h1>History</h1>
+          <button class="outline" id="wipe">Clear history</button>
+        </header>
+        <p>View and reopen your recent transcripts. Audio is never saved.</p>
+        <label class="row"
+          ><div>
+            Save history on this device<small
+              >Keep the last 50 transcripts. Off by default.</small
+            >
+          </div>
+          <input id="remember" type="checkbox"
+        /></label>
+        <div id="recent"></div>
+      </section>
+      <section id="dictionary" hidden>
+        <header><h1>Dictionary</h1></header>
+        <p>Teach Svara how to write names, brands and phrases in Clean mode.</p>
+        <form id="pair">
+          <label
+            >When I say<input
+              required
+              maxlength="80"
+              placeholder="चैट जीपीटी"
+              id="from" /></label
+          ><label
+            >Write this<input
+              required
+              maxlength="80"
+              placeholder="ChatGPT"
+              id="to" /></label
+          ><button class="primary"><i data-i="plus"></i>Save</button>
+        </form>
+        <div id="words"></div>
+      </section>
+      <section id="settings" hidden>
+        <header><h1>Settings</h1></header>
+        <h3>Hands-free dictation</h3>
+        <label class="row"
+          ><div>
+            Use Play / Pause<small
+              >One tap to speak, another to cancel. By default, Svara types and
+              presses Enter after the preview. This can take over music
+              controls, including keyboard media keys.</small
+            >
+          </div>
+          <input type="checkbox" id="remote"
+        /></label>
+        <label class="row"
+          ><div>
+            After speech<small
+              >Use an empty message field. Enter follows the other app’s
+              settings.</small
+            >
+          </div>
+          <select id="send">
+            <option value="yes">Insert + press Enter</option>
+            <option value="no">Preview only</option>
+          </select></label
+        >
+        <label class="row"
+          ><div>
+            Thinking pause<small
+              >Longer pauses during speech extend this slightly.</small
+            >
+          </div>
+          <select id="wait">
+            <option value="1800">Quick · 1.8 sec</option>
+            <option value="3200">Balanced · 3.2 sec</option>
+            <option value="5200">Relaxed · 5.2 sec</option>
+          </select></label
+        >
+        <label class="row"
+          ><div>
+            Time to review<small>Choose Pause to stop the countdown.</small>
+          </div>
+          <select id="delay">
+            <option value="2500">2.5 seconds</option>
+            <option value="4000">4 seconds</option>
+            <option value="7000">7 seconds</option>
+          </select></label
+        >
+        <div class="row">
+          <div>
+            Floating preview<small
+              >Try the controls without recording or sending.</small
+            >
+          </div>
+          <button class="outline" id="demo">Try preview</button>
+        </div>
+        <h3>Recording</h3>
+        <label class="row"
+          ><div>Microphone<small>Change your audio input.</small></div>
+          <select id="device">
+            <option value="">System default</option>
+          </select></label
+        >
+        <div class="row">
+          <div>
+            Global shortcut<small id="keyinfo"
+              >Press once to start and again to stop.</small
+            >
+          </div>
+          <span id="key"></span>
+        </div>
+        <h3>Clean mode</h3>
+        <label class="row"
+          ><div>
+            Auto rewrite<small
+              >Use the local AI for each message. Slower. Review the draft
+              before insertion. English translation always uses AI.</small
+            >
+          </div>
+          <input type="checkbox" id="smart"
+        /></label>
+        <label class="row"
+          ><div>
+            Sentence formatting<small
+              >Trim filler phrases and repetitions, add punctuation and format
+              times.</small
+            >
+          </div>
+          <input type="checkbox" id="format"
+        /></label>
+        <label class="row"
+          ><div>
+            Use personal dictionary<small
+              >Replace only whole words or phrases you saved.</small
+            >
+          </div>
+          <input id="replace" type="checkbox"
+        /></label>
+        <h3>Application</h3>
+        <div class="row">
+          <div>
+            Svara 0.4 · Windows x64<small
+              >AksharSTT V4 · 29.5 MB · Needle 3.3.3</small
+            >
+          </div>
+          <button id="license" class="outline">Licenses</button>
+        </div>
+        <p>
+          Closing the window keeps Svara in the system tray. Right-click its
+          icon to quit.
+        </p>
+      </section>
+      <section id="guide" hidden>
+        <header><h1>Quick guide</h1></header>
+        <h3>Headsets &amp; earbuds</h3>
+        <p>
+          Turn on Hands-free in Settings, then focus an empty message box. Tap
+          Play / Pause once, wait for Listening and speak. Short pauses are
+          ignored. Press again or use Esc to cancel. Check the floating preview
+          before Enter. Pause stops the countdown. Review opens the editor. If
+          the field cannot be verified, automatic insertion stops. Enter behaves
+          like your keyboard. Use only in a message field you intend to send
+          from. Music apps and some drivers can intercept media buttons.
+        </p>
+        <h3>Media controls</h3>
+        <p>
+          Only direct Play / Pause commands received by Svara can start
+          hands-free dictation. Video playback changes never activate the mic.
+          If a browser takes the headset event, use Ctrl + Alt + Space.
+        </p>
+        <h3>01　Speak naturally</h3>
+        <p>
+          Choose Speak Hindi + English for हिंदी or Hinglish. Use English for
+          English-only speech. Click the microphone to start, then stop after a
+          sentence. Hands-free sessions support up to 3 minutes. A manual clip
+          is limited to 30 seconds.
+        </p>
+        <h3>02　Review the transcript</h3>
+        <p>
+          Original keeps the speech model’s words. Clean writes Roman Hinglish
+          by default. Use AI Rewrite for a concise draft or select English for a
+          translation. Edit either view before copying. Check names, numbers and
+          negations. Direct headset mode can press Enter. AI drafts always
+          require review.
+        </p>
+        <h3>03　Dictate into another app</h3>
+        <p>
+          Place the cursor in a text field, then press Ctrl + Alt + Space. Press
+          again to finish. Choose Insert to return to a supported field. If
+          Svara cannot verify it, use Copy text. Insertion may replace selected
+          text. Use Ctrl + Z in the destination to undo.
+        </p>
+        <h3>04　Import a clip</h3>
+        <p>
+          Choose a local audio file up to 12 MB and 30 seconds. PCM WAV is
+          recommended. You can also paste text in an empty Original view, then
+          switch to Clean.
+        </p>
+        <h3>05　Keep control</h3>
+        <p>
+          Press Esc to cancel a recording. History is optional. The current
+          transcript stays in the window until you clear it, replace it or quit
+          Svara from the system tray.
+        </p>
+      </section>
+    </main>
+    <dialog>
+      <button class="icon" id="close"><i data-i="x"></i></button>
+      <h2>Licenses</h2>
+      <pre></pre>
+    </dialog>
+    <div id="toast" role="status" hidden></div>
+    <script src="motion.js"></script>
+    <script src="icons.js"></script>
+    <script src="dakshina.js"></script>
+    <script src="loan.js"></script>
+    <script src="refine.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>
