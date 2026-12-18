@@ -59,12 +59,15 @@ fn load() -> Result<Mutex<Decode>, String> {
         Ok(Mutex::new(decode))
     }
 }
-pub fn recognize(samples: &[f32], english: bool) -> Result<String, String> {
+pub fn recognize(samples: &[f32], english: bool, apex: bool) -> Result<String, String> {
     if !(4800..=480000).contains(&samples.len()) {
         return Err("Choose a clip between 0.3 and 30 seconds.".into());
     }
     if samples.iter().any(|x| !x.is_finite()) || !samples.iter().any(|x| x.abs() > 0.002) {
         return Err("No sound detected. Check your microphone.".into());
+    }
+    if apex && !english {
+        return crate::apex::run(samples);
     }
     let decode = ENGINE
         .get_or_init(load)

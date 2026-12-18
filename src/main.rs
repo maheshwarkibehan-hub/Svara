@@ -1,4 +1,5 @@
 #![windows_subsystem = "windows"]
+mod apex;
 mod browser;
 mod endpoint;
 mod engine;
@@ -47,6 +48,7 @@ fn run_mic(
     win: &tauri::WebviewWindow,
     device: String,
     english: bool,
+    apex: bool,
     rx: mpsc::Receiver<bool>,
     pause: usize,
 ) -> Result<(String, f64), String> {
@@ -182,7 +184,7 @@ fn run_mic(
         }
         let part = &pcm[from..end];
         if part.len() >= 4800 {
-            sentences.push(engine::recognize(part, english)?)
+            sentences.push(engine::recognize(part, english, apex)?)
         }
         from = end;
     }
@@ -196,6 +198,7 @@ fn record(
     window: tauri::WebviewWindow,
     device: String,
     english: bool,
+    apex: bool,
     pause: usize,
 ) -> Result<(), String> {
     if ACTIVE.swap(true, Ordering::SeqCst) {
@@ -204,7 +207,7 @@ fn record(
     let (tx, rx) = mpsc::channel();
     *STOP.lock().unwrap() = Some(tx);
     std::thread::spawn(move || {
-        let result = run_mic(&window, device, english, rx, pause);
+        let result = run_mic(&window, device, english, apex, rx, pause);
         STOP.lock().unwrap().take();
         ACTIVE.store(false, Ordering::SeqCst);
         let _ = window.emit("finished", result);
@@ -223,8 +226,12 @@ async fn decode(request: tauri::ipc::Request<'_>) -> Result<String, String> {
         .chunks_exact(4)
         .map(|s| f32::from_le_bytes(s.try_into().unwrap()))
         .collect::<Vec<_>>();
+    let apex = request
+        .headers()
+        .get("language")
+        .is_some_and(|x| x == "apex");
     let english = request.headers().get("language").is_some_and(|x| x == "en");
-    tauri::async_runtime::spawn_blocking(move || engine::recognize(&pcm, english))
+    tauri::async_runtime::spawn_blocking(move || engine::recognize(&pcm, english, apex))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -266,7 +273,7 @@ fn main() {
                 .build()?;
             TrayIconBuilder::new()
                 .icon(app.default_window_icon().unwrap().clone())
-                .tooltip("Svara 0.4 • Ctrl + Alt + Space")
+                .tooltip("Svara 0.5 • Ctrl + Alt + Space")
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, e| match e.id().as_ref() {
@@ -303,6 +310,7 @@ fn main() {
             hotkey::insert,
             hotkey::shortcut_ready,
             hotkey::media,
+            apex::apex_ready,
             rewrite::has_model,
             rewrite::rewrite,
             hotkey::hide_hud,
@@ -327,7 +335,7 @@ mod tests {
     }
     #[test]
     fn silent() {
-        assert!(engine::recognize(&[0.; 16000], false).is_err());
+        assert!(engine::recognize(&[0.; 16000], false, false).is_err());
     }
     #[test]
     fn resample() {
@@ -342,7 +350,7 @@ mod tests {
                 .map(|s| f32::from_le_bytes(s.try_into().unwrap()))
                 .collect::<Vec<_>>();
             let now = Instant::now();
-            let s = engine::recognize(&pcm, true).unwrap();
+            let s = engine::recognize(&pcm, true, false).unwrap();
             println!("{s} {:?}", now.elapsed());
             assert!(s.len() > 5)
         }

@@ -9,7 +9,7 @@
   <body>
     <aside>
       <div class="brand">
-        <img src="logo.png" alt="" />Svara<small class="build">0.4</small>
+        <img src="logo.png" alt="" />Svara<small class="build">0.5</small>
       </div>
       <nav>
         <button class="active" data-go="studio">
@@ -227,6 +227,15 @@
           </div>
           <span id="key"></span>
         </div>
+        <label class="row"
+          ><div>
+            Hindi + English<small id="engineHint">Checking speech pack…</small>
+          </div>
+          <select id="speech">
+            <option value="auto">Apex · Roman</option>
+            <option value="lite">Akshar · Lite</option>
+          </select></label
+        >
         <h3>Clean mode</h3>
         <label class="row"
           ><div>
@@ -257,8 +266,8 @@
         <h3>Application</h3>
         <div class="row">
           <div>
-            Svara 0.4 · Windows x64<small
-              >AksharSTT V4 · 29.5 MB · Needle 3.3.3</small
+            Svara 0.5 · Windows x64<small
+              >Whisper Apex + AksharSTT V4 · Offline</small
             >
           </div>
           <button id="license" class="outline">Licenses</button>

@@ -26,6 +26,31 @@ let prefs = {
   history: [],
   ...JSON.parse(localStorage.getItem("prefs") || "{}"),
 };
+let installed = false;
+function useApex() {
+  return (
+    installed &&
+    prefs.speech !== "lite" &&
+    prefs.lang === "hi" &&
+    prefs.output !== "native"
+  );
+}
+function showEngine() {
+  $("#speech").value = installed && prefs.speech !== "lite" ? "auto" : "lite";
+  $("#speech").options[0].disabled = !installed;
+  $("#engineHint").textContent = installed
+    ? "English-only and As spoken use Akshar."
+    : "Add SvaraSpeech next to the app for Apex.";
+}
+invoke("apex_ready").then((ok) => {
+  installed = ok;
+  showEngine();
+});
+$("#speech").onchange = (e) => {
+  prefs.speech = e.target.value;
+  save();
+  showEngine();
+};
 let state = "idle",
   start = 0,
   elapsed = 0,
@@ -368,6 +393,7 @@ async function toggle(hasTarget = false, remote = false) {
   clock(0);
   try {
     await invoke("record", {
+      apex: useApex(),
       english: prefs.lang === "en",
       device: prefs.device,
       pause: remote ? Number(prefs.wait) : 0,
@@ -404,7 +430,7 @@ $("#file").onchange = async (e) => {
       for (let i = 0; i < pcm.length; i++) pcm[i] += ch[i] / b.numberOfChannels;
     }
     const s = await invoke("decode", pcm.buffer, {
-      headers: { language: prefs.lang },
+      headers: { language: useApex() ? "apex" : prefs.lang },
     });
     receive(s, b.duration);
   } catch (e) {
