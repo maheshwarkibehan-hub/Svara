@@ -202,14 +202,14 @@ impl App {
         DrawIconEx(c.dc, 18, 16, self.icon, 26, 26, 0, null_mut(), DI_NORMAL);
         let title = match self.stage {
             Demo => "Preview only",
-            Review if self.deadline.is_some() => "Check before sending",
+            Review if !self.target => "Saved in Svara editor",
             Review => MODES[self.p.mode],
             Error => "Check Svara",
             Live if self.remaining > 0 => "Still listening…",
             _ => &self.status,
         };
         c.line(54, 14, 294, title, 17, 650, PAPER);
-        if let Some(d) = self.deadline {
+        if let Some(d) = self.deadline.filter(|_| self.stage == Demo) {
             c.line(
                 346,
                 16,
@@ -253,7 +253,7 @@ impl App {
                     23,
                     65,
                     400,
-                    "This is where you’ll review your draft.",
+                    "Stop speaking or tap again to finish.",
                     16,
                     400,
                     PAPER,
@@ -265,6 +265,8 @@ impl App {
                 290,
                 if self.stage == Demo {
                     "No audio or network used"
+                } else if self.remote {
+                    "Tap again to finish   ·   Esc to cancel"
                 } else {
                     "Esc to cancel"
                 },
@@ -289,21 +291,8 @@ impl App {
                 DT_WORDBREAK,
             );
             c.btn(90, rect(21, 111, 122, 35), "Open editor", LIGHT, INK);
-            if self.deadline.is_some() {
-                c.btn(92, rect(230, 111, 84, 35), "Pause", LIGHT, INK)
-            }
             if self.target && self.stage == Review {
-                c.btn(
-                    91,
-                    rect(325, 111, 104, 35),
-                    if self.deadline.is_some() {
-                        "Send"
-                    } else {
-                        "Insert"
-                    },
-                    BRAND,
-                    PAPER,
-                )
+                c.btn(91, rect(325, 111, 104, 35), "Insert", BRAND, PAPER)
             }
         } else {
             c.line(

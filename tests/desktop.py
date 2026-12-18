@@ -1,5 +1,5 @@
 """Run with Python, Pillow and psutil after cargo test --release. No cloud or microphone."""
-import ctypes as c,os,time,subprocess,psutil,wave
+import ctypes as c,os,time,subprocess,psutil,wave,json
 from PIL import ImageGrab
 from pathlib import Path
 u=c.windll.user32
@@ -32,10 +32,25 @@ clip=folder/'Anaya.wav'
 with wave.open(str(clip),'wb')as f:
  f.setparams((1,2,16000,0,'NONE','NONE'));f.writeframes(bytes(32000))
 exe=max((root/'target/release/deps').glob('svara-*.exe'),key=lambda f:f.stat().st_mtime)
-assert not u.FindWindowW('SvaraNative06','Svara'),'Quit Svara before testing'
+assert not u.FindWindowW('SvaraFixture06','Svara'),'Another test is running'
 a=subprocess.Popen([str(exe),'--ignored','fixtures::desktop','--nocapture'],env=dict(os.environ,SVARA_UI_TEST='1',SVARA_WAV=str(clip),LOCALAPPDATA=str(data)))
 try:
- wait(.65);h=u.FindWindowW('SvaraNative06','Svara');assert h
+ wait(.65);h=u.FindWindowW('SvaraFixture06','Svara');assert h
+ def press(id):u.SendMessageW(h,0x8151,id,0)
+ typed=data/'typing.json'
+ hud=u.FindWindowW('SvaraFixture06','Svara Preview')
+ press(2);wait(.05);press(2);wait(.52)
+ assert u.IsWindowVisible(hud) and not typed.exists()
+ ImageGrab.grab(window=hud).save(folder/'headset.png')
+ press(2);wait(.38)
+ assert json.loads(typed.read_bytes())==[text(),True] and 'Ananya' in text()
+ typed.unlink();wait(.8)
+ press(2);wait(.34);press(3);wait(.52)
+ assert not u.IsWindowVisible(hud) and not typed.exists()
+ press(1);wait(.5);press(1);wait(.39)
+ assert json.loads(typed.read_bytes())==[text(),False]
+ wait(.82);click(78);click(83)
+ print('PASS: duplicate suppressed, second press finishes, Escape cancels, keyboard types',flush=True)
  stats('Empty');snap('empty');click(11);click(40);click(10)
  click(25);snap('language');click(63);click(66);click(20);wait(1.1);snap('listening')
  wait(3.5);snap('silence');click(20);wait(.22);snap('writing');wait(.6)
@@ -59,7 +74,7 @@ try:
  settext(201,'2,000 words '*1000);snap('long');stats('2000 words')
  click(78);click(83);click(20);wait(.4);click(99);wait(.4);assert not text()
  click(14);snap('guide');click(13);click(70);click(34);click(35);click(33);click(36);snap('settings')
- click(37);wait(.4);hud=u.FindWindowW('SvaraNative06','Svara Preview');assert u.IsWindowVisible(hud)
+ click(37);wait(.4);hud=u.FindWindowW('SvaraFixture06','Svara Preview');assert u.IsWindowVisible(hud)
  ImageGrab.grab(window=hud).save(folder/'hud.png');u.PostMessageW(hud,514,0,417+(26<<16));wait(.4)
  click(10);click(20);wait(.4);click(20);wait(.8);assert 'Anaya' in text();click(28);assert 'Ananya' in text();click(28)
  resize(800,640);snap('narrow');click(80);snap('menu');click(10)

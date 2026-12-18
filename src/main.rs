@@ -189,14 +189,18 @@ fn run_mic(
                 prev = remaining
             }
         }
-        match rx.recv_timeout(Duration::from_millis(80)) {
+        match rx.recv_timeout(Duration::from_millis(if ep.thinking() { 20 } else { 60 })) {
             Ok(true) | Err(mpsc::RecvTimeoutError::Disconnected) => return Ok((String::new(), 0.)),
             Ok(false) => {
                 // Drain audio captured since the last poll before closing the stream.
                 stream.pause().ok();
                 let data = recording.lock().unwrap();
                 for frame in data.chunks_exact(block) {
-                    for x in mono16(frame) {
+                    let samples = mono16(frame);
+                    if pause > 0 {
+                        ep.audio(&samples);
+                    }
+                    for x in samples {
                         pcm.extend_from_slice(&((x * 32767.) as i16).to_le_bytes())
                     }
                 }

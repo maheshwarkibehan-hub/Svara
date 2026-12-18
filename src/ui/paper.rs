@@ -587,6 +587,8 @@ impl Page<'_> {
                 w,
                 if !self.a.connected {
                     "Type here, or connect Sarvam to dictate."
+                } else if PAUSES[self.a.p.pause] > 0 && hotkey::shortcut_ready() {
+                    "Ctrl + Alt + Space starts dictation. Stop speaking to finish."
                 } else if hotkey::shortcut_ready() {
                     "Press Ctrl + Alt + Space to start, then press again to stop."
                 } else {
@@ -1190,22 +1192,29 @@ impl Page<'_> {
                         32,
                     ),
                     (
-                        "After headset preview",
+                        "After headset dictation",
                         if self.a.p.preview_only {
                             "Preview only"
+                        } else if self.a.p.headset_type_only {
+                            "Type immediately"
                         } else {
-                            "Insert + press Enter"
+                            "Type + press Enter"
                         },
                         33,
                     ),
                     (
-                        "Thinking pause",
-                        ["1.8 sec", "0.65 sec", "3.2 sec", "5.2 sec"][self.a.p.pause],
+                        "Stop after silence",
+                        ["1.8 sec", "0.65 sec", "3.2 sec", "5.2 sec", "Manual stop"]
+                            [self.a.p.pause],
                         34,
                     ),
                     (
-                        "Time to review",
-                        ["4 sec", "2.5 sec", "7 sec"][self.a.p.delay],
+                        "Keyboard shortcut in other apps",
+                        if self.a.p.shortcut_review {
+                            "Preview only"
+                        } else {
+                            "Type immediately"
+                        },
                         35,
                     ),
                     ("Floating recorder", "Try preview", 37),
@@ -1219,7 +1228,7 @@ impl Page<'_> {
                     x,
                     526,
                     w,
-                    "Media keys can take over playback. Enter may send a message.",
+                    "Tap once to start, again to finish. Esc cancels. Enter may send a message.",
                     13,
                     500,
                     t.dim,
@@ -1426,7 +1435,7 @@ impl Page<'_> {
         } else {
             "The shortcut is busy. Select Record and Stop instead. New words go to the end."
         };
-        for(i,(a,b))in[("01    Speak naturally",shortcut),("02    Choose the writing", "Use the language control below your draft. Roman Hinglish changes script. English translates and structures your message."),("03    Correct a name","Select a word, type its replacement and choose Remember to save the spelling. Ctrl + Z restores your last edit."),("04    Compare versions","Clean up removes fillers such as ‘um’. Rewrite can turn tasks into a numbered list. Apply only after comparing. Original stays unchanged."),("05    Use a headset","Enable Play / Pause, focus an empty field and tap. Tap again to cancel. Pause the countdown to prevent Enter. If focus changes, copy from the editor.")].iter().enumerate(){
+        for(i,(a,b))in[("01    Speak naturally",shortcut),("02    Choose the writing", "Use the language control below your draft. Roman Hinglish changes script. English translates and structures your message."),("03    Correct a name","Select a word, type its replacement and choose Remember to save the spelling. Ctrl + Z restores your last edit."),("04    Compare versions","Clean up removes fillers such as ‘um’. Rewrite can turn tasks into a numbered list. Apply only after comparing. Original stays unchanged."),("05    Use a headset","Focus an empty field and tap Play / Pause. Stop speaking or tap again to finish. Esc cancels. Check Input & shortcuts before using automatic Enter.")].iter().enumerate(){
  let y=87+i as i32*94;self.c.line(self.x,y,self.r-self.x,a,17,600,self.t.ink);self.note(y+32,b)
  }
     }

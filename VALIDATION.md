@@ -4,7 +4,7 @@
 
 - Cargo.toml, Cargo.lock, build.rs and icons/icon.ico build a Rust Win32 executable. The release no longer bundles Tauri, WebView2, JS, the offline installers or model packs.
 - src/ui.rs owns the window, tray, native controls, preferences and event dispatch. src/ui/paper.rs defines the shared layout, colours and responsive controls. src/ui/draw.rs paints the floating recorder. src/ui/session.rs handles the document, undo, versions, history, review, privacy and dictionary.
-- src/main.rs, src/endpoint.rs, src/hotkey.rs and src/browser.rs connect capture, speech detection, the review timer, system shortcut, play/pause and guarded external insertion. src/cloud.rs and src/import.rs implement streaming, text processing, credential access and local file decoding.
+- src/main.rs, src/endpoint.rs, src/hotkey.rs and src/browser.rs connect capture, speech detection, automatic delivery, system shortcut, play/pause and guarded external insertion. src/cloud.rs and src/import.rs implement streaming, text processing, credential access and local file decoding.
 - src/fixtures.rs, src/protocol_tests.rs, src/ui/checks.rs and tests/desktop.py provide test coverage. The desktop fixture is only compiled into the test binary. No script feeds the production editor.
 
 ## Workflow comparison
@@ -22,9 +22,15 @@ These are counts from the controls, starting with the same text or preference. S
 
 The extra confirmation separates the next recording from a change to the existing document. At small sizes navigation collapses into a menu. Change review uses side-by-side or stacked content according to the available width. Writing examples are built in. Recognition confidence, audio replay and suggested alternatives are not fabricated.
 
+## Tap and silence update
+
+The headset button now finishes dictation on a second press. Escape and × cancel. The 650 ms setting fires after 33 consecutive unvoiced 20 ms frames following detected speech. Detection, cloud processing and delivery each take additional time. There is no review countdown. The keyboard shortcut types directly by default. Only the headset can request Enter and the insertion code verifies the empty field and reads back the completed text before sending Enter.
+
+The desktop harness uses a separate window class and simulated Windows media events. It verified duplicate suppression, a second tap producing one draft with Enter requested, Escape cancelling the next recording and the keyboard shortcut requesting insertion without Enter. The harness intercepted delivery before any external keystrokes. A separate Rust test exercised the fast silence detector. Physical buttons and real chat delivery remain unverified.
+
 ## Evidence
 
-- Release build passed. Fourteen Rust tests passed. One desktop test is marked ignored for command-line runs and launched separately by Python. Coverage includes Unicode selection and spelling, light/dark contrast checks, resampling, short clicks, pauses, Bluetooth discontinuity handling, audio file decoding, incomplete cloud messages and a bounded 30-minute simulated stream.
+- Release build passed. Eighteen Rust tests passed. One desktop test is marked ignored for command-line runs and launched separately by Python. Coverage includes Unicode selection and spelling, light/dark contrast checks, resampling, short clicks, pauses, Bluetooth discontinuity handling, audio file decoding, incomplete cloud messages and a bounded 30-minute simulated stream.
 - The separate desktop run drives real Windows controls with synthetic phrases and simulated network outcomes. It exercises start, listening, silence, stop, cancellation, processing, Original and Draft, a selected change with surrounding text preserved, discard, apply, undo, explicit name learning, dictionary search and deletion, history, hidden previews, import and restoration, late edits, retry, the floating preview, privacy, guide and settings. Tab and Escape have smoke coverage. The sample includes “5” with no AM/PM and a negative instruction. These fixtures validate the UI, not a service's translation quality.
 - Screenshot archive contains synthetic sessions. Captures include a 53-word bilingual document, empty editor, 2,000 words, 1366×768, 1920×1080, 960×640 and 800×640 outer windows. Images show the client area. Iteration fixed stale redraws, clipping and corrupted Hindi examples. The small settings image shows the key-management link. No personal drafts are in the archive.
 - A separate release test opened a real Bluetooth microphone locally without cloud audio. The empty release measured 3.88 MiB private bytes and 21.43 MiB working set. The local microphone test measured 4.55 and 23.60 MiB. After returning to the tray the readings were 4.73 and 24.41 MiB. No child processes were observed. A second launch restored the existing window. The older running build previously showed 322.71 MiB private across its process tree with seven WebView2 children. Different sessions and workloads prevent treating that as a speedup ratio. No competitor ranking or latency promise follows from these samples.

@@ -5,7 +5,7 @@ use std::{
         Mutex,
     },
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 use windows::{
     Foundation::TypedEventHandler,
@@ -16,7 +16,11 @@ use windows::{
     },
 };
 use windows_sys::Win32::{
-    System::Threading::GetCurrentThreadId,
+    Foundation::CloseHandle,
+    System::Threading::{
+        GetCurrentThreadId, OpenProcess, QueryFullProcessImageNameW,
+        PROCESS_QUERY_LIMITED_INFORMATION,
+    },
     UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
 };
 
@@ -30,6 +34,11 @@ const REMOTE: u32 = WM_APP + 45;
 fn post(m: u32, arg: usize) -> bool {
     let t = THREAD.load(SeqCst);
     t != 0 && unsafe { PostThreadMessageW(t, m, arg, 0) != 0 }
+}
+#[cfg(test)]
+pub fn fixture_press(id: usize) {
+    assert!(crate::fixtures::active());
+    post(WM_HOTKEY, id);
 }
 pub fn shortcut_ready() -> bool {
     KEY.load(SeqCst)
@@ -81,6 +90,51 @@ struct Target {
     el: IUIAutomationElement,
     remote: bool,
 }
+fn app_name(path: &str) -> String {
+    let exe = path.rsplit(['\\', '/']).next().unwrap_or_default();
+    let stem = exe.rsplit_once('.').map_or(exe, |(s, _)| s);
+    match stem.to_ascii_lowercase().as_str() {
+        "chrome" => "Google Chrome",
+        "msedge" => "Microsoft Edge",
+        "firefox" => "Firefox",
+        "brave" => "Brave",
+        "code" => "VS Code",
+        "notepad" => "Notepad",
+        "winword" => "Microsoft Word",
+        "msedgewebview2" | "applicationframehost" | "" => "Active field",
+        _ => stem,
+    }
+    .to_owned()
+}
+unsafe fn destination(hwnd: windows_sys::Win32::Foundation::HWND) -> String {
+    let mut pid = 0;
+    GetWindowThreadProcessId(hwnd, &mut pid);
+    let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+    if handle.is_null() {
+        return "Active field".into();
+    }
+    let mut path = [0u16; 1024];
+    let mut size = path.len() as u32;
+    let ok = QueryFullProcessImageNameW(handle, 0, path.as_mut_ptr(), &mut size);
+    CloseHandle(handle);
+    if ok == 0 {
+        return "Active field".into();
+    }
+    app_name(&String::from_utf16_lossy(&path[..size as usize]))
+}
+// Windows may report a single press through both WM_HOTKEY and SMTC.
+// Use the original event time even if looking up the target took a while.
+#[derive(Default)]
+struct MediaTaps(Option<u32>);
+impl MediaTaps {
+    fn accept(&mut self, time: u32) -> bool {
+        if self.0.is_some_and(|last| time.wrapping_sub(last) < 200) {
+            return false;
+        }
+        self.0 = Some(time);
+        true
+    }
+}
 unsafe fn focused(a: &IUIAutomation, t: &Target) -> bool {
     if GetForegroundWindow() as usize != t.hwnd {
         return false;
@@ -94,13 +148,17 @@ unsafe fn focused(a: &IUIAutomation, t: &Target) -> bool {
             .iter()
             .any(|v| GetAsyncKeyState(*v as i32) < 0)
 }
-unsafe fn deliver(a: &IUIAutomation, t: Target, text: String, send: bool) -> bool {
-    let field_value = || {
-        t.el.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
+impl Target {
+    unsafe fn value(&self) -> Option<String> {
+        self.el
+            .GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
             .ok()
             .and_then(|p| p.CurrentValue().ok())
             .map(|s| s.to_string())
-    };
+    }
+}
+unsafe fn deliver(a: &IUIAutomation, t: Target, text: String, send: bool) -> bool {
+    let field_value = || t.value();
     if send && (!t.remote || !field_value().is_some_and(|s| s.is_empty())) {
         return false;
     }
@@ -144,9 +202,15 @@ unsafe fn deliver(a: &IUIAutomation, t: Target, text: String, send: bool) -> boo
         }
     }
     if send {
-        thread::sleep(Duration::from_millis(180));
-        if !field_value().is_some_and(|s| s.replace("\r\n", "\n").trim() == text.trim()) {
-            return false;
+        // Never press Enter before the target reflects the complete text.
+        for attempt in 0..=12 {
+            if field_value().is_some_and(|s| s.replace("\r\n", "\n").trim() == text.trim()) {
+                break;
+            }
+            if attempt == 12 || GetForegroundWindow() as usize != t.hwnd {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(20));
         }
         if !focused(a, &t) {
             return false;
@@ -197,20 +261,25 @@ pub fn run(main: usize) {
         let mut msg: MSG = std::mem::zeroed();
         let nil = std::ptr::null_mut();
         PeekMessageW(&mut msg, nil, 0, 0, PM_NOREMOVE);
+        #[cfg(test)]
+        let simulated = crate::fixtures::active();
+        #[cfg(not(test))]
+        let simulated = false;
         KEY.store(
-            RegisterHotKey(
-                nil,
-                1,
-                MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
-                VK_SPACE as u32,
-            ) != 0,
+            simulated
+                || RegisterHotKey(
+                    nil,
+                    1,
+                    MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
+                    VK_SPACE as u32,
+                ) != 0,
             SeqCst,
         );
         THREAD.store(GetCurrentThreadId(), SeqCst);
         emit(Ready);
         let mut target: Option<Target> = None;
-        let mut last = Instant::now() - Duration::from_secs(2);
-        let mut armed = false;
+        let mut taps = MediaTaps::default();
+        let mut armed = simulated;
         let mut session = None;
         let mut preview = false;
 
@@ -260,25 +329,28 @@ pub fn run(main: usize) {
                 preview = false;
             } else if msg.message == WM_HOTKEY || msg.message == REMOTE {
                 let remote = msg.message == REMOTE || msg.wParam == 2;
-                if remote {
-                    if !armed || last.elapsed() < Duration::from_millis(700) {
-                        continue;
-                    }
-                    last = Instant::now();
-                    if !preview {
-                        crate::browser::pause_on_button();
-                    }
+                if remote && (!armed || !taps.accept(msg.time)) {
+                    continue;
                 }
-                if msg.message == WM_HOTKEY && msg.wParam == 3 || preview && remote {
+                if msg.message == WM_HOTKEY && msg.wParam == 3 {
                     crate::stop(true);
                     emit(Cancel);
                     continue;
                 }
                 if preview || crate::ACTIVE.load(SeqCst) {
-                    if !remote {
-                        crate::stop(false);
-                    }
+                    // Queue behind Shortcut, including presses during microphone startup.
+                    emit(StopRecording);
                     continue;
+                }
+                #[cfg(test)]
+                if simulated {
+                    preview = true;
+                    emit(Destination(app_name("chrome.exe")));
+                    emit(Shortcut(true, remote));
+                    continue;
+                }
+                if remote {
+                    crate::browser::pause_on_button();
                 }
                 let h = GetForegroundWindow();
                 target = None;
@@ -297,19 +369,31 @@ pub fn run(main: usize) {
                     emit(InApp);
                     continue;
                 }
-                let mut label = [0u16; 128];
-                if !h.is_null() {
-                    GetClassNameW(h, label.as_mut_ptr(), 128);
-                }
-                let name = String::from_utf16_lossy(
-                    &label[..label.iter().position(|x| *x == 0).unwrap_or(128)],
-                );
+                let name = if target.is_some() {
+                    destination(h)
+                } else {
+                    "Svara editor".into()
+                };
                 emit(Destination(name));
                 preview = true;
                 RegisterHotKey(nil, 3, MOD_NOREPEAT, VK_ESCAPE as u32);
                 emit(Shortcut(target.is_some(), remote));
             } else if msg.message == INSERT {
                 if let Some((text, send)) = TEXT.lock().unwrap().take() {
+                    #[cfg(test)]
+                    if simulated {
+                        let path =
+                            std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap())
+                                .join("typing.json");
+                        std::fs::write(path, serde_json::to_vec(&(text, send)).unwrap()).unwrap();
+                        emit(Inserted(true, send));
+                        continue;
+                    }
+                    // Dictate into an existing message without submitting unrelated content.
+                    let send = send
+                        && target
+                            .as_ref()
+                            .is_some_and(|t| t.remote && t.value().is_some_and(|s| s.is_empty()));
                     let ok = if let (Some(a), Some(t)) = (&automation, target.take()) {
                         deliver(a, t, text, send)
                     } else {
@@ -323,4 +407,29 @@ pub fn run(main: usize) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn media_duplicates_and_second_tap() {
+        let mut taps = MediaTaps::default();
+        assert!(taps.accept(1000));
+        assert!(!taps.accept(1060));
+        assert!(taps.accept(1260));
+        assert!(!taps.accept(1280));
+        assert!(taps.accept(u32::MAX - 20));
+        assert!(!taps.accept(30));
+        assert!(taps.accept(240));
+    }
+    #[test]
+    fn destination_uses_only_the_application() {
+        assert_eq!(
+            app_name(r"C:\Program Files\Google\Chrome\Application\chrome.exe"),
+            "Google Chrome"
+        );
+        assert_eq!(app_name("msedge.EXE"), "Microsoft Edge");
+        assert_eq!(app_name(""), "Active field");
+    }
 }

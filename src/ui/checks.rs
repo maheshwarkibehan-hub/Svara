@@ -1,5 +1,22 @@
 use super::*;
 #[test]
+fn automatic_typing_respects_the_trigger_and_destination() {
+    use Delivery::*;
+    let mut p = Prefs::default();
+    assert_eq!(p.delivery(false, true, 2.0), Type);
+    assert_eq!(p.delivery(true, true, 2.0), TypeAndEnter);
+    assert_eq!(p.delivery(true, false, 2.0), Review);
+    assert_eq!(p.delivery(false, false, 2.0), Review);
+    assert_eq!(p.delivery(true, true, 1800.0), Review);
+    assert_eq!(p.delivery(true, true, 0.0), Review);
+    p.headset_type_only = true;
+    assert_eq!(p.delivery(true, true, 2.0), Type);
+    p.preview_only = true;
+    p.shortcut_review = true;
+    assert_eq!(p.delivery(true, true, 2.0), Review);
+    assert_eq!(p.delivery(false, true, 2.0), Review);
+}
+#[test]
 fn selection_diff_is_utf16_and_preserves_context() {
     let a = "कल 📁\nAnanya अभी";
     let b = "कल 📁\nAnaya अभी";

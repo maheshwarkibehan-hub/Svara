@@ -41,6 +41,7 @@ pub enum Event {
     Imported(f64),
     Armed(bool),
     Shortcut(bool, bool),
+    StopRecording,
     Cancel,
     Listening,
     Meter(f32),
@@ -89,7 +90,8 @@ struct Prefs {
     remote: bool,
     preview_only: bool,
     pause: usize,
-    delay: usize,
+    shortcut_review: bool,
+    headset_type_only: bool,
     remember: bool,
     history: Vec<String>,
     resume: Option<Doc>,
@@ -112,7 +114,10 @@ impl Prefs {
         let mut p: Self = std::fs::read(file())
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
+            .unwrap_or_else(|| Self {
+                pause: 1,
+                ..Default::default()
+            });
         for d in p.docs.iter_mut().chain(p.resume.iter_mut()) {
             if d.date.is_empty() && d.source == "File" {
                 d.source = "Svara 0.5".into()
@@ -128,8 +133,7 @@ impl Prefs {
                 ..Default::default()
             })
         }
-        p.pause %= 4;
-        p.delay %= 3;
+        p.pause %= PAUSES.len();
         p
     }
     fn save(&self) -> bool {
@@ -161,8 +165,32 @@ impl Prefs {
         text
     }
 }
-const PAUSES: [usize; 4] = [1800, 650, 3200, 5200];
-const DELAYS: [u64; 3] = [4000, 2500, 7000];
+const PAUSES: [usize; 5] = [1800, 650, 3200, 5200, 0];
+#[derive(Debug, PartialEq, Eq)]
+enum Delivery {
+    Review,
+    Type,
+    TypeAndEnter,
+}
+impl Prefs {
+    fn delivery(&self, headset: bool, target: bool, seconds: f64) -> Delivery {
+        if !target
+            || !(0.0..1799.0).contains(&seconds)
+            || seconds == 0.0
+            || (if headset {
+                self.preview_only
+            } else {
+                self.shortcut_review
+            })
+        {
+            Delivery::Review
+        } else if headset && !self.headset_type_only {
+            Delivery::TypeAndEnter
+        } else {
+            Delivery::Type
+        }
+    }
+}
 #[derive(PartialEq, Clone, Copy)]
 enum Stage {
     Idle,
@@ -297,11 +325,7 @@ impl App {
             if let Some(d) = self.deadline {
                 if Instant::now() >= d {
                     self.deadline = None;
-                    if self.stage == Review {
-                        self.send(true)
-                    } else {
-                        self.dismiss()
-                    }
+                    self.dismiss()
                 }
             }
             if self.preview {
@@ -366,7 +390,11 @@ impl App {
         if let Err(e) = crate::record(
             self.p.device.clone(),
             self.p.language(),
-            if remote { PAUSES[self.p.pause] } else { 0 },
+            if self.s.testing {
+                0
+            } else {
+                PAUSES[self.p.pause]
+            },
             self.s.testing,
         ) {
             self.s.testing = false;
@@ -403,7 +431,7 @@ impl App {
         self.status = "Checking destination…".into();
         if let Err(e) = hotkey::insert(
             self.result.clone(),
-            enter && self.remote && !self.p.preview_only,
+            enter && self.remote && !self.p.preview_only && !self.p.headset_type_only,
         ) {
             self.fail(e)
         }
@@ -477,8 +505,15 @@ impl App {
                 show(self.main, false);
             }
             Shortcut(t, r) => self.start(t, r, true),
+            StopRecording => {
+                if matches!(self.stage, Starting | Live) && !self.cancelled {
+                    stop(false);
+                    self.stage = Finishing;
+                    self.status = "Finishing transcription…".into();
+                }
+            }
             Listening => {
-                if !self.cancelled {
+                if !self.cancelled && self.stage == Starting {
                     self.stage = Live;
                     self.status = "Listening".into();
                     self.started = Instant::now();
@@ -577,21 +612,10 @@ impl App {
                             self.commit(s.replace("\r\n", "\n"));
                             if self.preview {
                                 self.stage = Review;
-                                if self.target
-                                    && self.remote
-                                    && !self.p.preview_only
-                                    && self.s.seconds < 1799.
-                                {
-                                    self.deadline = Some(
-                                        Instant::now()
-                                            + Duration::from_millis(
-                                                DELAYS[self.p.delay]
-                                                    + (self.result.len().saturating_sub(65) as u64
-                                                        * 38)
-                                                        .min(12000),
-                                            ),
-                                    );
-                                    SetTimer(self.main, 1, 60, None);
+                                match self.p.delivery(self.remote, self.target, self.s.seconds) {
+                                    Delivery::TypeAndEnter => self.send(true),
+                                    Delivery::Type => self.send(false),
+                                    Delivery::Review => {}
                                 }
                             } else {
                                 self.stage = Idle;
@@ -604,12 +628,12 @@ impl App {
                 if ok {
                     self.stage = Sent;
                     self.status = if sent {
-                        "Inserted and sent"
+                        "Inserted · Enter pressed"
                     } else {
                         "Text inserted"
                     }
                     .into();
-                    self.deadline = Some(Instant::now() + Duration::from_millis(1500));
+                    self.deadline = Some(Instant::now() + Duration::from_millis(580));
                     SetTimer(self.main, 1, 60, None);
                 } else {
                     self.fail("Could not verify insertion. Check the field before copying.".into())
@@ -645,7 +669,7 @@ impl App {
             return;
         }
         if n == 20 && self.stage == Live {
-            stop(false);
+            emit(StopRecording);
             return;
         }
         if n == 122 && self.stage == Live {
@@ -666,10 +690,7 @@ impl App {
                     self.page(if self.connected { 0 } else { 3 });
                     self.open()
                 }
-                91 => self.send(self.deadline.is_some()),
-                92 => {
-                    self.deadline = None;
-                }
+                91 => self.send(false),
                 _ => {}
             }
             return;
@@ -800,9 +821,16 @@ impl App {
                     self.status = "Connect a key first.".into()
                 }
             }
-            33 => self.p.preview_only = !self.p.preview_only,
-            34 => self.p.pause = (self.p.pause + 1) % 4,
-            35 => self.p.delay = (self.p.delay + 1) % 3,
+            33 => {
+                (self.p.preview_only, self.p.headset_type_only) =
+                    match (self.p.preview_only, self.p.headset_type_only) {
+                        (true, _) => (false, false),
+                        (false, false) => (false, true),
+                        (false, true) => (true, false),
+                    };
+            }
+            34 => self.p.pause = [2, 0, 3, 4, 1][self.p.pause],
+            35 => self.p.shortcut_review = !self.p.shortcut_review,
             36 => {
                 self.p.device = self
                     .devices
@@ -1068,6 +1096,8 @@ unsafe extern "system" fn editor_menu(
 }
 unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
     match m {
+        #[cfg(test)]
+        0x8151 => hotkey::fixture_press(w),
         WM_CLOSE => emit(Close),
         WM_ERASEBKGND => return 1,
         WM_GETMINMAXINFO => {
@@ -1188,7 +1218,11 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
     0
 }
 pub unsafe fn run() {
-    let class = w!("SvaraNative06");
+    let class = if cfg!(test) {
+        w!("SvaraFixture06")
+    } else {
+        w!("SvaraNative06")
+    };
     let old = FindWindowW(class, w!("Svara"));
     if !old.is_null() {
         PostMessageW(old, WM_APP, 0, 0);

@@ -15,7 +15,7 @@ impl Endpoint {
             frames: 0,
             score: 0,
             last: 0,
-            base: ms.clamp(600, 6000) / 20,
+            base: ms.clamp(600, 6000).div_ceil(20),
             longest: 0,
         }
     }
@@ -44,20 +44,48 @@ impl Endpoint {
         }
     }
     pub fn left(&self) -> usize {
-        (self.base.max((self.longest + 60).min(self.base + 100)))
-            .saturating_sub(self.frames - self.last)
-            * 20
+        // An unobserved pause must not impose a 1.2 s floor on fast dictation.
+        let limit = if self.longest == 0 || self.base <= 35 {
+            self.base
+        } else {
+            self.base.max((self.longest + 60).min(self.base + 100))
+        };
+        limit.saturating_sub(self.frames - self.last) * 20
     }
     pub fn finished(&self) -> bool {
         self.last != 0 && self.left() == 0
     }
     pub fn thinking(&self) -> bool {
-        self.last != 0 && self.frames - self.last > 35
+        self.last != 0 && self.frames - self.last > 35.min(self.base / 2)
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fast_stop_waits_for_speech_then_one_short_gap() {
+        let mut p = Endpoint::new(650);
+        for _ in 0..120 {
+            p.tick(false);
+        }
+        assert!(!p.finished());
+        for _ in 0..30 {
+            p.tick(true);
+        }
+        for _ in 0..24 {
+            p.tick(false);
+        }
+        assert!(p.thinking() && !p.finished());
+        for _ in 0..24 {
+            p.tick(true);
+        }
+        for _ in 0..32 {
+            p.tick(false);
+        }
+        assert!(!p.finished());
+        p.tick(false);
+        assert!(p.finished());
+    }
     #[test]
     fn pauses() {
         let mut p = Endpoint::new(3200);
