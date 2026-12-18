@@ -1,3 +1,4 @@
+use crate::ui::{emit, Event::*};
 use std::{
     sync::{
         atomic::{AtomicBool, AtomicU32, Ordering::*},
@@ -6,7 +7,6 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use tauri::{Emitter, Manager};
 use windows::{
     Foundation::TypedEventHandler,
     Media::*,
@@ -19,7 +19,7 @@ use windows_sys::Win32::{
     System::Threading::GetCurrentThreadId,
     UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
 };
-static GENERATION: AtomicU32 = AtomicU32::new(0);
+
 static THREAD: AtomicU32 = AtomicU32::new(0);
 static KEY: AtomicBool = AtomicBool::new(false);
 static TEXT: Mutex<Option<(String, bool)>> = Mutex::new(None);
@@ -31,18 +31,18 @@ fn post(m: u32, arg: usize) -> bool {
     let t = THREAD.load(SeqCst);
     t != 0 && unsafe { PostThreadMessageW(t, m, arg, 0) != 0 }
 }
-#[tauri::command]
 pub fn shortcut_ready() -> bool {
     KEY.load(SeqCst)
 }
-#[tauri::command]
 pub fn media(enabled: bool) -> bool {
     post(MEDIA, enabled as usize)
 }
-#[tauri::command]
 pub fn insert(text: String, send: bool) -> Result<(), String> {
-    if text.trim().is_empty() || text.len() > 8000 || text.chars().any(|c| c.is_control()) {
-        return Err("Use Copy for multi-line or long text.".into());
+    if text.trim().is_empty()
+        || text.len() > 64000
+        || text.chars().any(|c| c.is_control() && c != '\n')
+    {
+        return Err("Use Copy for this text.".into());
     }
     let mut slot = TEXT.lock().unwrap();
     if slot.is_some() {
@@ -55,50 +55,8 @@ pub fn insert(text: String, send: bool) -> Result<(), String> {
     }
     Ok(())
 }
-#[tauri::command]
-pub fn hide_hud(app: tauri::AppHandle) {
-    if let Some(w) = app.get_webview_window("hud") {
-        let ticket = GENERATION.fetch_add(1, SeqCst).wrapping_add(1);
-        let _ = app.emit_to("hud", "depart", ());
-        thread::spawn(move || {
-            thread::sleep(Duration::from_millis(285));
-            if GENERATION.load(SeqCst) == ticket {
-                let _ = w.hide();
-            }
-        });
-    }
+pub fn release() {
     post(RELEASE, 0);
-}
-#[tauri::command]
-pub fn review(app: tauri::AppHandle) {
-    hide_hud(app.clone());
-    crate::show(&app)
-}
-#[tauri::command]
-pub fn demo(app: tauri::AppHandle) {
-    if !crate::ACTIVE.load(SeqCst) {
-        display(&app);
-        let _ = app.emit_to("hud", "demo", ());
-    }
-}
-fn display(app: &tauri::AppHandle) {
-    GENERATION.fetch_add(1, SeqCst);
-    if let Some(hud) = app.get_webview_window("hud") {
-        let monitor = app
-            .cursor_position()
-            .ok()
-            .and_then(|p| hud.monitor_from_point(p.x, p.y).ok().flatten())
-            .or_else(|| hud.primary_monitor().ok().flatten());
-        if let Some(m) = monitor {
-            let area = m.work_area();
-            let s = m.scale_factor();
-            let _ = hud.set_position(tauri::PhysicalPosition::new(
-                area.position.x + (area.size.width as i32 - (444. * s) as i32) / 2,
-                area.position.y + area.size.height as i32 - (201. * s) as i32,
-            ));
-        }
-        let _ = hud.show();
-    }
 }
 unsafe fn editable(a: &IUIAutomation) -> Option<IUIAutomationElement> {
     let el = a.GetFocusedElement().ok()?;
@@ -143,33 +101,51 @@ unsafe fn deliver(a: &IUIAutomation, t: Target, text: String, send: bool) -> boo
             .and_then(|p| p.CurrentValue().ok())
             .map(|s| s.to_string())
     };
-    if send && (!t.remote || field_value().is_some_and(|s| !s.trim().is_empty())) {
+    if send && (!t.remote || !field_value().is_some_and(|s| s.is_empty())) {
         return false;
     }
     if !focused(a, &t) {
         return false;
     }
-    let mut keys = Vec::new();
-    for unit in text.encode_utf16() {
-        for flag in [0, KEYEVENTF_KEYUP] {
-            let mut key: INPUT = std::mem::zeroed();
-            key.r#type = INPUT_KEYBOARD;
-            key.Anonymous.ki.wScan = unit;
-            key.Anonymous.ki.dwFlags = KEYEVENTF_UNICODE | flag;
-            keys.push(key)
+    if text.contains('\n') || text.len() > 3000 {
+        // A simulated line break may submit a chat. Only set a verified empty field atomically.
+        if !field_value().is_some_and(|s| s.is_empty()) {
+            return false;
         }
-    }
-    if SendInput(
-        keys.len() as u32,
-        keys.as_ptr(),
-        std::mem::size_of::<INPUT>() as i32,
-    ) != keys.len() as u32
-    {
-        return false;
+        let Ok(p) =
+            t.el.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
+        else {
+            return false;
+        };
+        if !focused(a, &t) || p.SetValue(&windows::core::BSTR::from(&text)).is_err() {
+            return false;
+        }
+        if !field_value().is_some_and(|s| s.replace("\r\n", "\n") == text) {
+            return false;
+        }
+    } else {
+        let mut keys = Vec::new();
+        for unit in text.encode_utf16() {
+            for flag in [0, KEYEVENTF_KEYUP] {
+                let mut key: INPUT = std::mem::zeroed();
+                key.r#type = INPUT_KEYBOARD;
+                key.Anonymous.ki.wScan = unit;
+                key.Anonymous.ki.dwFlags = KEYEVENTF_UNICODE | flag;
+                keys.push(key)
+            }
+        }
+        if SendInput(
+            keys.len() as u32,
+            keys.as_ptr(),
+            std::mem::size_of::<INPUT>() as i32,
+        ) != keys.len() as u32
+        {
+            return false;
+        }
     }
     if send {
         thread::sleep(Duration::from_millis(180));
-        if field_value().is_some_and(|s| s.trim() != text.trim()) {
+        if !field_value().is_some_and(|s| s.replace("\r\n", "\n").trim() == text.trim()) {
             return false;
         }
         if !focused(a, &t) {
@@ -186,14 +162,13 @@ unsafe fn deliver(a: &IUIAutomation, t: Target, text: String, send: bool) -> boo
     true
 }
 // Some headsets route through System Media Transport Controls rather than a virtual key.
-fn transport(window: &tauri::WebviewWindow) -> Option<SystemMediaTransportControls> {
+fn transport(hwnd: windows::Win32::Foundation::HWND) -> Option<SystemMediaTransportControls> {
     let factory = windows::core::factory::<
         SystemMediaTransportControls,
         ISystemMediaTransportControlsInterop,
     >()
     .ok()?;
-    let ctrl: SystemMediaTransportControls =
-        unsafe { factory.GetForWindow(window.hwnd().ok()?).ok()? };
+    let ctrl: SystemMediaTransportControls = unsafe { factory.GetForWindow(hwnd).ok()? };
     ctrl.SetIsPlayEnabled(true).ok()?;
     ctrl.SetIsPauseEnabled(true).ok()?;
     ctrl.ButtonPressed(&TypedEventHandler::<
@@ -214,7 +189,7 @@ fn transport(window: &tauri::WebviewWindow) -> Option<SystemMediaTransportContro
     .ok()?;
     Some(ctrl)
 }
-pub fn run(app: tauri::AppHandle) {
+pub fn run(main: usize) {
     thread::spawn(move || unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         let automation: Option<IUIAutomation> =
@@ -232,23 +207,38 @@ pub fn run(app: tauri::AppHandle) {
             SeqCst,
         );
         THREAD.store(GetCurrentThreadId(), SeqCst);
+        emit(Ready);
         let mut target: Option<Target> = None;
         let mut last = Instant::now() - Duration::from_secs(2);
         let mut armed = false;
         let mut session = None;
         let mut preview = false;
 
+        // Keep media routing attached to a tiny native window independently of editor visibility.
+        let native = CreateWindowExW(
+            WS_EX_TOOLWINDOW,
+            windows_sys::w!("STATIC"),
+            windows_sys::w!("Svara Media"),
+            WS_POPUP,
+            0,
+            0,
+            0,
+            0,
+            nil,
+            nil,
+            nil,
+            nil,
+        );
         while GetMessageW(&mut msg, nil, 0, 0) > 0 {
-            let Some(window) = app.get_webview_window("main") else {
-                break;
-            };
             if msg.message == MEDIA {
                 let enable = msg.wParam != 0;
                 if enable != armed {
                     if enable {
                         let ok =
                             RegisterHotKey(nil, 2, MOD_NOREPEAT, VK_MEDIA_PLAY_PAUSE as u32) != 0;
-                        let ctrl = session.get_or_insert_with(|| transport(&window));
+                        let ctrl = session.get_or_insert_with(|| {
+                            transport(windows::Win32::Foundation::HWND(native))
+                        });
                         let smtc = ctrl.as_ref().is_some_and(|c| {
                             c.SetIsEnabled(true).is_ok()
                                 && c.SetPlaybackStatus(MediaPlaybackStatus::Paused).is_ok()
@@ -263,7 +253,7 @@ pub fn run(app: tauri::AppHandle) {
                         armed = false;
                     }
                 }
-                let _ = window.emit("armed", armed);
+                emit(Armed(armed));
             } else if msg.message == RELEASE {
                 UnregisterHotKey(nil, 3);
                 target = None;
@@ -281,18 +271,18 @@ pub fn run(app: tauri::AppHandle) {
                 }
                 if msg.message == WM_HOTKEY && msg.wParam == 3 || preview && remote {
                     crate::stop(true);
-                    let _ = window.emit("abort", ());
+                    emit(Cancel);
                     continue;
                 }
                 if preview || crate::ACTIVE.load(SeqCst) {
                     if !remote {
-                        let _ = window.emit("end", ());
+                        crate::stop(false);
                     }
                     continue;
                 }
                 let h = GetForegroundWindow();
                 target = None;
-                if !h.is_null() && window.hwnd().map(|v| v.0 != h).unwrap_or(false) {
+                if !h.is_null() && h as usize != main {
                     target = automation
                         .as_ref()
                         .and_then(|a| editable(a))
@@ -303,10 +293,21 @@ pub fn run(app: tauri::AppHandle) {
                             remote,
                         });
                 }
+                if h as usize == main && !remote {
+                    emit(InApp);
+                    continue;
+                }
+                let mut label = [0u16; 128];
+                if !h.is_null() {
+                    GetClassNameW(h, label.as_mut_ptr(), 128);
+                }
+                let name = String::from_utf16_lossy(
+                    &label[..label.iter().position(|x| *x == 0).unwrap_or(128)],
+                );
+                emit(Destination(name));
                 preview = true;
                 RegisterHotKey(nil, 3, MOD_NOREPEAT, VK_ESCAPE as u32);
-                display(&app);
-                let _ = window.emit("shortcut", (target.is_some(), remote));
+                emit(Shortcut(target.is_some(), remote));
             } else if msg.message == INSERT {
                 if let Some((text, send)) = TEXT.lock().unwrap().take() {
                     let ok = if let (Some(a), Some(t)) = (&automation, target.take()) {
@@ -314,7 +315,7 @@ pub fn run(app: tauri::AppHandle) {
                     } else {
                         false
                     };
-                    let _ = window.emit("inserted", (ok, send));
+                    emit(Inserted(ok, send));
                 }
             } else {
                 TranslateMessage(&msg);

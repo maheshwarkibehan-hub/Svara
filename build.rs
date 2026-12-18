@@ -1,3 +1,8 @@
 fn main() {
-    tauri_build::build()
+    winresource::WindowsResource::new()
+        .set_icon("icons/icon.ico")
+        .set("ProductName", "Svara")
+        .set("FileDescription", "Svara")
+        .compile()
+        .unwrap();
 }

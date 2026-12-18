@@ -7,8 +7,6 @@ pub struct Endpoint {
     pub last: usize,
     base: usize,
     longest: usize,
-    pub cuts: Vec<usize>,
-    last_cut: usize,
 }
 impl Endpoint {
     pub fn new(ms: usize) -> Self {
@@ -17,10 +15,8 @@ impl Endpoint {
             frames: 0,
             score: 0,
             last: 0,
-            base: ms.clamp(1500, 6000) / 20,
+            base: ms.clamp(600, 6000) / 20,
             longest: 0,
-            cuts: vec![],
-            last_cut: 0,
         }
     }
     pub fn audio(&mut self, chunk: &[f32]) {
@@ -45,13 +41,6 @@ impl Endpoint {
                 self.longest = self.longest.max(gap)
             }
             self.last = self.frames
-        }
-        // Split long dictations into short utterances, preferring natural silences.
-        if self.frames - self.last_cut >= 1400
-            || (self.frames - self.last_cut > 850 && self.frames - self.last == 18)
-        {
-            self.cuts.push(self.frames * 320);
-            self.last_cut = self.frames;
         }
     }
     pub fn left(&self) -> usize {

@@ -1,10 +1,12 @@
 #![windows_subsystem = "windows"]
-mod apex;
 mod browser;
+mod cloud;
 mod endpoint;
-mod engine;
+#[cfg(test)]
+mod fixtures;
+
 mod hotkey;
-mod rewrite;
+
 use cpal::{
     traits::{DeviceTrait, HostTrait, StreamTrait},
     SampleFormat,
@@ -16,10 +18,11 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use tauri::{Emitter, Manager};
+mod import;
+mod ui;
+use ui::{emit, Event::*};
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static STOP: Mutex<Option<mpsc::Sender<bool>>> = Mutex::new(None);
-#[tauri::command]
 fn devices() -> Vec<(String, String)> {
     cpal::default_host()
         .input_devices()
@@ -34,9 +37,8 @@ fn devices() -> Vec<(String, String)> {
         })
         .unwrap_or_default()
 }
-#[tauri::command]
 fn stop(cancel: bool) {
-    if let Some(s) = STOP.lock().unwrap().take() {
+    if let Some(s) = STOP.lock().unwrap().as_ref() {
         let _ = s.send(cancel);
     }
 }
@@ -45,12 +47,11 @@ fn recoverable(kind: cpal::ErrorKind) -> bool {
     matches!(kind, Xrun | RealtimeDenied | DeviceChanged)
 }
 fn run_mic(
-    win: &tauri::WebviewWindow,
     device: String,
-    english: bool,
-    apex: bool,
+    lang: String,
     rx: mpsc::Receiver<bool>,
     pause: usize,
+    test: bool,
 ) -> Result<(String, f64), String> {
     let host = cpal::default_host();
     let d = if device.is_empty() {
@@ -66,10 +67,12 @@ fn run_mic(
     let cfg = d.default_input_config().map_err(|e| e.to_string())?;
     let channels = cfg.channels() as usize;
     let rate = cfg.sample_rate();
-    let recording = Arc::new(Mutex::new(Vec::with_capacity(12 * rate as usize)));
+    let recording = Arc::new(Mutex::new(Vec::with_capacity(rate as usize / 2)));
     let out = recording.clone();
     let level = Arc::new(AtomicU32::new(0));
     let peak_out = level.clone();
+    let overflow = Arc::new(AtomicBool::new(false));
+    let full = overflow.clone();
     let (fault, errors) = mpsc::channel();
     let fail = move |e: cpal::Error| {
         // A Bluetooth route can report repeated discontinuities while delivering
@@ -86,7 +89,8 @@ fn run_mic(
                     let Ok(mut data) = out.lock() else { return };
                     let mut peak = 0f32;
                     for group in input.chunks_exact(channels) {
-                        if data.len() >= 180 * rate as usize {
+                        if data.len() >= rate as usize / 2 {
+                            full.store(true, Ordering::Relaxed);
                             break;
                         }
                         let sample = group.iter().map(|s| *s as f32).sum::<f32>()
@@ -109,216 +113,180 @@ fn run_mic(
         _ => return Err("Unsupported audio format. Choose another microphone.".into()),
     }
     .map_err(|e| format!("Microphone unavailable. Check Windows privacy settings. {e}"))?;
+    let mut upload = if test { None } else { Some(begin(lang)?) };
     stream.play().map_err(|e| e.to_string())?;
-    let _ = win.emit("listening", ());
+    emit(Listening);
     let start = Instant::now();
     let mut ep = endpoint::Endpoint::new(pause);
-    let mut offset = 0;
     let mut prev = usize::MAX;
-    let limit = if pause == 0 { 30 } else { 180 };
+    let limit = if test { 8 } else { 1800 };
     let mut last_activity = start;
-    let mut count = 0;
+    let mut buf = Vec::with_capacity(rate as usize / 2);
+    let mut pcm = Vec::with_capacity(6400);
+    let block = rate as usize / 50;
     while start.elapsed() < Duration::from_secs(limit) {
+        if overflow.load(Ordering::Relaxed) {
+            return Err("Audio stalled. Check input and retry.".into());
+        }
         if let Ok(e) = errors.try_recv() {
             return Err(format!(
                 "Microphone error ({:?}). Reconnect the input or change it in Settings.",
                 e.kind()
             ));
         }
-        let length = recording.lock().unwrap().len();
-        if length > count {
-            count = length;
-            last_activity = Instant::now();
-        } else if last_activity.elapsed() > Duration::from_secs(4) {
-            return Err(
-                "No audio packets for 4 seconds. Check the selected input in Settings.".into(),
-            );
+        if let Some((_, task)) = upload.as_mut() {
+            if task.0.is_finished() {
+                return task.finish().map(|s| (s, 0.));
+            }
         }
-        let _ = win.emit("meter", f32::from_bits(level.swap(0, Ordering::Relaxed)));
-        if pause > 0 {
-            let block = rate as usize / 50;
-            {
-                let data = recording.lock().unwrap();
-                while offset + block <= data.len() {
-                    let f = engine::mono16(&data[offset..offset + block], rate);
-                    ep.audio(&f);
-                    offset += block;
+        {
+            let mut data = recording.lock().unwrap();
+            let len = data.len() / block * block;
+            if len > 0 {
+                last_activity = Instant::now();
+                buf.extend(data.drain(..len));
+            }
+        }
+        if last_activity.elapsed() > Duration::from_secs(4) {
+            return Err("No audio packets. Check the input device.".into());
+        }
+        for frame in buf.chunks_exact(block) {
+            if test {
+                continue;
+            }
+            let (tx, task) = upload.as_mut().unwrap();
+            let samples = mono16(frame);
+            if pause > 0 {
+                ep.audio(&samples)
+            }
+            for x in samples {
+                pcm.extend_from_slice(&((x * 32767.) as i16).to_le_bytes())
+            }
+            if pcm.len() >= 3200 {
+                if tx
+                    .try_send(cloud::Packet::Audio(std::mem::replace(
+                        &mut pcm,
+                        Vec::with_capacity(3200),
+                    )))
+                    .is_err()
+                {
+                    if task.0.is_finished() {
+                        return task.finish().map(|s| (s, 0.));
+                    }
+                    return Err("Network too slow for live audio. Please try again.".into());
                 }
             }
-            if ep.last == 0 && start.elapsed().as_secs() >= 10 {
-                return Err("No speech detected. Try again.".into());
-            }
+        }
+        buf.clear();
+        emit(Meter(f32::from_bits(level.swap(0, Ordering::Relaxed))));
+        if pause > 0 {
             if ep.finished() {
                 break;
             }
             let remaining = if ep.thinking() { ep.left() } else { 0 };
             if prev != remaining {
-                let _ = win.emit("pause", remaining);
+                emit(Pause(remaining));
                 prev = remaining
             }
         }
         match rx.recv_timeout(Duration::from_millis(80)) {
             Ok(true) | Err(mpsc::RecvTimeoutError::Disconnected) => return Ok((String::new(), 0.)),
-            Ok(false) => break,
+            Ok(false) => {
+                // Drain audio captured since the last poll before closing the stream.
+                stream.pause().ok();
+                let data = recording.lock().unwrap();
+                for frame in data.chunks_exact(block) {
+                    for x in mono16(frame) {
+                        pcm.extend_from_slice(&((x * 32767.) as i16).to_le_bytes())
+                    }
+                }
+                break;
+            }
             _ => {}
         }
     }
     drop(stream);
-    let _ = win.emit("thinking", ());
+    let Some((tx, mut task)) = upload else {
+        return Ok((String::new(), 0.));
+    };
+    emit(Thinking);
     let seconds = start.elapsed().as_secs_f64();
-    let mut pcm = Vec::new();
-    for part in recording.lock().unwrap().chunks(25 * rate as usize) {
-        pcm.extend(engine::mono16(part, rate));
-    }
-    if pause > 0 {
-        if ep.last == 0 {
-            return Err("No speech detected.".into());
-        }
-        pcm.truncate((ep.last + 14) * 320);
-    }
-    let mut sentences = Vec::new();
-    let mut from = 0;
-    for end in ep.cuts.into_iter().chain(Some(pcm.len())) {
-        if end > pcm.len() || end <= from {
-            continue;
-        }
-        let part = &pcm[from..end];
-        if part.len() >= 4800 {
-            sentences.push(engine::recognize(part, english, apex)?)
-        }
-        from = end;
-    }
-    if sentences.is_empty() {
+    if pause > 0 && ep.last == 0 {
         return Err("No speech detected.".into());
     }
-    Ok((sentences.join(" "), seconds.min(limit as f64)))
+    for part in pcm.chunks(3200) {
+        tx.try_send(cloud::Packet::Audio(part.to_vec()))
+            .map_err(|_| "Audio connection interrupted.")?;
+    }
+    tx.try_send(cloud::Packet::End)
+        .map_err(|_| "Audio connection interrupted.")?;
+    while !task.0.is_finished() {
+        if let Ok(true) = rx.recv_timeout(Duration::from_millis(30)) {
+            return Ok((String::new(), 0.));
+        }
+    }
+    Ok((task.finish()?, seconds))
 }
-#[tauri::command]
-fn record(
-    window: tauri::WebviewWindow,
-    device: String,
-    english: bool,
-    apex: bool,
-    pause: usize,
-) -> Result<(), String> {
+fn mono16(data: &[f32]) -> [f32; 320] {
+    let step = data.len() as f64 / 320.;
+    std::array::from_fn(|i| {
+        let a = i as f64 * step;
+        let b = a + step;
+        let mut sum = 0.;
+        for k in a.floor() as usize..(b.ceil() as usize).min(data.len()) {
+            sum += data[k] as f64 * (b.min(k as f64 + 1.) - a.max(k as f64))
+        }
+        (sum / step) as f32
+    })
+}
+struct Upload(tokio::task::JoinHandle<Result<String, String>>);
+impl Drop for Upload {
+    fn drop(&mut self) {
+        self.0.abort()
+    }
+}
+impl Upload {
+    fn finish(&mut self) -> Result<String, String> {
+        runtime()
+            .block_on(&mut self.0)
+            .map_err(|_| "Audio session interrupted.")?
+    }
+}
+fn begin(lang: String) -> Result<(tokio::sync::mpsc::Sender<cloud::Packet>, Upload), String> {
+    let k = cloud::key()?;
+    let (tx, rx) = tokio::sync::mpsc::channel(64);
+    Ok((tx, Upload(runtime().spawn(cloud::stream(k, lang, rx)))))
+}
+fn record(device: String, lang: String, pause: usize, test: bool) -> Result<(), String> {
+    #[cfg(test)]
+    if crate::fixtures::active() {
+        return crate::fixtures::record();
+    }
     if ACTIVE.swap(true, Ordering::SeqCst) {
         return Err("Already listening".into());
     }
     let (tx, rx) = mpsc::channel();
     *STOP.lock().unwrap() = Some(tx);
     std::thread::spawn(move || {
-        let result = run_mic(&window, device, english, apex, rx, pause);
+        let result = run_mic(device, lang, rx, pause, test);
         STOP.lock().unwrap().take();
         ACTIVE.store(false, Ordering::SeqCst);
-        let _ = window.emit("finished", result);
+        emit(Finished(result));
     });
     Ok(())
 }
-#[tauri::command]
-async fn decode(request: tauri::ipc::Request<'_>) -> Result<String, String> {
-    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
-        return Err("Expected PCM".into());
-    };
-    if bytes.len() > 1920000 {
-        return Err("Choose a clip under 30 seconds.".into());
-    }
-    let pcm = bytes
-        .chunks_exact(4)
-        .map(|s| f32::from_le_bytes(s.try_into().unwrap()))
-        .collect::<Vec<_>>();
-    let apex = request
-        .headers()
-        .get("language")
-        .is_some_and(|x| x == "apex");
-    let english = request.headers().get("language").is_some_and(|x| x == "en");
-    tauri::async_runtime::spawn_blocking(move || engine::recognize(&pcm, english, apex))
-        .await
-        .map_err(|e| e.to_string())?
-}
-#[tauri::command]
-fn credits() -> String {
-    format!(
-        "{}\n{}\nNeedle 3.3.3\n{}",
-        include_str!("../assets/Akshar-NOTICE.txt"),
-        include_str!("../assets/Akshar-LICENSE.txt"),
-        concat!(
-            include_str!("../assets/Needle-LICENSE.txt"),
-            "\n",
-            include_str!("../assets/Lucide-LICENSE.txt"),
-            "\n",
-            include_str!("../assets/Manrope-LICENSE.txt"),
-            include_str!("../assets/VAD.txt"),
-            include_str!("../assets/Motion.txt"),
-            include_str!("../assets/Words.txt")
-        )
-    )
-}
-fn show(app: &tauri::AppHandle) {
-    if let Some(w) = app.get_webview_window("main") {
-        let _ = w.show();
-        let _ = w.unminimize();
-        let _ = w.set_focus();
-    }
+fn runtime() -> &'static tokio::runtime::Runtime {
+    static RT: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
+    RT.get_or_init(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap()
+    })
 }
 fn main() {
-    std::env::set_var("NEEDLE_TELEMETRY", "0");
-    std::env::set_var("DO_NOT_TRACK", "1");
-    tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
-        .setup(|app| {
-            use tauri::{menu::MenuBuilder, tray::TrayIconBuilder};
-            let menu = MenuBuilder::new(app)
-                .text("open", "Open Svara")
-                .text("quit", "Quit Svara")
-                .build()?;
-            TrayIconBuilder::new()
-                .icon(app.default_window_icon().unwrap().clone())
-                .tooltip("Svara 0.5 • Ctrl + Alt + Space")
-                .menu(&menu)
-                .show_menu_on_left_click(false)
-                .on_menu_event(|app, e| match e.id().as_ref() {
-                    "open" => show(app),
-                    "quit" => app.exit(0),
-                    _ => {}
-                })
-                .on_tray_icon_event(|tray, e| {
-                    if let tauri::tray::TrayIconEvent::Click {
-                        button: tauri::tray::MouseButton::Left,
-                        ..
-                    } = e
-                    {
-                        show(tray.app_handle())
-                    }
-                })
-                .build(app)?;
-            hotkey::run(app.handle().clone());
-            Ok(())
-        })
-        .on_window_event(|w, e| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = e {
-                api.prevent_close();
-                stop(true);
-                let _ = w.hide();
-            }
-        })
-        .invoke_handler(tauri::generate_handler![
-            devices,
-            record,
-            stop,
-            decode,
-            credits,
-            hotkey::insert,
-            hotkey::shortcut_ready,
-            hotkey::media,
-            apex::apex_ready,
-            rewrite::has_model,
-            rewrite::rewrite,
-            hotkey::hide_hud,
-            hotkey::review,
-            hotkey::demo
-        ])
-        .run(tauri::generate_context!())
-        .expect("Could not open Svara")
+    unsafe { ui::run() }
 }
 #[cfg(test)]
 mod tests {
@@ -334,25 +302,9 @@ mod tests {
         assert!(!recoverable(PermissionDenied));
     }
     #[test]
-    fn silent() {
-        assert!(engine::recognize(&[0.; 16000], false, false).is_err());
-    }
-    #[test]
     fn resample() {
-        assert_eq!(engine::mono16(&[0.25; 44100], 44100), vec![0.25; 16000])
-    }
-    #[test]
-    fn engine_test() {
-        if let Ok(path) = std::env::var("SVARA_PCM") {
-            let data = std::fs::read(path).unwrap();
-            let pcm = data
-                .chunks_exact(4)
-                .map(|s| f32::from_le_bytes(s.try_into().unwrap()))
-                .collect::<Vec<_>>();
-            let now = Instant::now();
-            let s = engine::recognize(&pcm, true, false).unwrap();
-            println!("{s} {:?}", now.elapsed());
-            assert!(s.len() > 5)
+        for n in [160, 320, 882, 960] {
+            assert_eq!(mono16(&vec![0.25; n]), [0.25; 320])
         }
     }
 }
