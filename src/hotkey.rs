@@ -253,7 +253,11 @@ fn transport(hwnd: windows::Win32::Foundation::HWND) -> Option<SystemMediaTransp
     .ok()?;
     Some(ctrl)
 }
-pub fn run(main: usize) {
+const REBIND: u32 = WM_APP + 46;
+pub fn bind(key: u8) -> bool {
+    post(REBIND, key as usize)
+}
+pub fn run(main: usize, mut key: u8) {
     thread::spawn(move || unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         let automation: Option<IUIAutomation> =
@@ -267,12 +271,7 @@ pub fn run(main: usize) {
         let simulated = false;
         KEY.store(
             simulated
-                || RegisterHotKey(
-                    nil,
-                    1,
-                    MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
-                    VK_SPACE as u32,
-                ) != 0,
+                || RegisterHotKey(nil, 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, key as u32) != 0,
             SeqCst,
         );
         THREAD.store(GetCurrentThreadId(), SeqCst);
@@ -299,7 +298,27 @@ pub fn run(main: usize) {
             nil,
         );
         while GetMessageW(&mut msg, nil, 0, 0) > 0 {
-            if msg.message == MEDIA {
+            if msg.message == REBIND {
+                let next = msg.wParam as u8;
+                if !matches!(next,32|48..=57|65..=90) {
+                    continue;
+                }
+                let mut ok = true;
+                if !simulated && (next != key || !shortcut_ready()) {
+                    if shortcut_ready() {
+                        UnregisterHotKey(nil, 1);
+                    }
+                    let register = |k: u8| {
+                        RegisterHotKey(nil, 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, k as u32) != 0
+                    };
+                    ok = register(next);
+                    KEY.store(ok || register(key), SeqCst);
+                }
+                if ok {
+                    key = next;
+                }
+                emit(Bound(ok.then_some(key)));
+            } else if msg.message == MEDIA {
                 let enable = msg.wParam != 0;
                 if enable != armed {
                     if enable {

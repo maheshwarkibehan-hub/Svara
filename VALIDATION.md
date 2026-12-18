@@ -1,3 +1,9 @@
+# Svara 0.7.0 Windows validation
+
+- Release build and 19 Rust tests passed. The desktop harness ran the ignored fixture separately and passed setup, simulated verification, saving Ctrl + Alt + D and restoring Space, dictation, review and import.
+- Inno Setup installed twice into the same temporary directory. Both runs produced a matching executable hash and Start shortcut. Uninstall removed both.
+- Screenshots use fixture data. Live API calls, hardware and cross-version upgrades were not verified in this run.
+
 # Svara 0.6 Windows validation
 
 ## What changed
@@ -40,3 +46,4 @@ The desktop harness uses a separate window class and simulated Windows media eve
 A valid Sarvam key with speech and chat access is needed to verify live recognition, provider errors, model availability, quotas, response latency, long prompts and translation accuracy. No personal speech was submitted. The real headset button, routing against YouTube, unplugging during capture, denied microphone permission, external focus changes and automatic Enter were not verified end to end. No message was sent. Full clipboard interoperability, all keyboard paths, Hindi IME composition, Narrator, Windows high contrast and actual 125% and 150% desktop scaling still need manual validation. Do not treat this build as accessibility-certified.
 
 For a live test, first enable Preview only. Dictate “Kal 5 baje Anaya ko project file bhej dena. File abhi mat bhejna.” Confirm the name, the unspecified time and the negative instruction before trying automatic entry in a disposable local document.
+

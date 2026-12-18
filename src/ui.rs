@@ -32,6 +32,7 @@ use windows_sys::Win32::UI::{
 
 pub enum Event {
     Ready,
+    Bound(Option<u8>),
     InApp,
     Destination(String),
     Phrase(String, bool),
@@ -90,6 +91,7 @@ struct Prefs {
     remote: bool,
     preview_only: bool,
     pause: usize,
+    binding: u8,
     shortcut_review: bool,
     headset_type_only: bool,
     remember: bool,
@@ -110,6 +112,16 @@ fn file() -> PathBuf {
         .join("native.json")
 }
 impl Prefs {
+    fn shortcut(&self) -> String {
+        format!(
+            "Ctrl + Alt + {}",
+            if self.binding == 32 {
+                "Space".to_owned()
+            } else {
+                (self.binding as char).to_string()
+            }
+        )
+    }
     fn load() -> Self {
         let mut p: Self = std::fs::read(file())
             .ok()
@@ -122,6 +134,9 @@ impl Prefs {
             if d.date.is_empty() && d.source == "File" {
                 d.source = "Svara 0.5".into()
             }
+        }
+        if !matches!(p.binding,48..=57|65..=90) {
+            p.binding = 32;
         }
         p.lang %= 3;
         p.mode %= 5;
@@ -207,11 +222,14 @@ enum Stage {
     Import,
 }
 use Stage::*;
+const PILL_WIDTH: i32 = 96;
+const PILL_HEIGHT: i32 = 30;
 struct App {
     main: HWND,
     hud: HWND,
     editor: HWND,
     comparison: [HWND; 2],
+    capturing: bool,
     key: HWND,
     dict: HWND,
     variant: HWND,
@@ -281,16 +299,28 @@ impl App {
         GetMonitorInfoW(MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST), &mut mi);
         let a = mi.rcWork;
         SetLayeredWindowAttributes(self.hud, 0, 0, LWA_ALPHA);
+        self.size_preview((a.left + a.right) / 2, a.bottom - 27);
+        SetTimer(self.main, 1, 16, None);
+    }
+    unsafe fn size_preview(&self, center: i32, bottom: i32) {
+        let (width, height, curve) = if matches!(self.stage, Review | Error) {
+            (450, 160, 46)
+        } else {
+            (PILL_WIDTH, PILL_HEIGHT, PILL_HEIGHT)
+        };
+        let region = CreateRoundRectRgn(0, 0, width + 1, height + 1, curve, curve);
+        if SetWindowRgn(self.hud, region, 0) == 0 {
+            DeleteObject(region);
+        }
         SetWindowPos(
             self.hud,
             HWND_TOPMOST,
-            (a.left + a.right - 450) / 2,
-            a.bottom - 187,
-            450,
-            160,
+            center - width / 2,
+            bottom - height,
+            width,
+            height,
             SWP_NOACTIVATE | SWP_SHOWWINDOW,
         );
-        SetTimer(self.main, 1, 16, None);
     }
     unsafe fn dismiss(&mut self) {
         self.deadline = None;
@@ -303,10 +333,15 @@ impl App {
         }
         hotkey::release();
     }
+    fn transition_time(&self) -> f32 {
+        if !self.s.motion {
+            return 1.;
+        }
+        (self.slide.elapsed().as_secs_f32() / if self.leaving { 0.16 } else { 0.28 }).min(1.)
+    }
     unsafe fn tick(&mut self) {
         if self.preview {
-            let t = (self.slide.elapsed().as_secs_f32() / if self.s.motion { 0.16 } else { 0.001 })
-                .min(1.);
+            let t = self.transition_time();
             let a = if self.leaving {
                 1. - t * t
             } else {
@@ -480,6 +515,19 @@ impl App {
                     self.s.partial = s
                 }
             }
+            Bound(result) => {
+                self.status = match result {
+                    Some(k) => {
+                        self.p.binding = k;
+                        if self.p.save() {
+                            format!("{} saved.", self.p.shortcut())
+                        } else {
+                            "Shortcut changed for this session only.".into()
+                        }
+                    }
+                    None => "Shortcut unavailable. Choose another key.".into(),
+                };
+            }
             Ready => {
                 if self.p.remote && self.connected {
                     hotkey::media(true);
@@ -561,8 +609,9 @@ impl App {
                         if self.p.remote {
                             hotkey::media(true);
                         }
-                        self.page(0);
-                        self.status = "Key verified. Ready to dictate.".into()
+                        self.s.tab = 0;
+                        self.page(3);
+                        self.status="Key verified. Choose a shortcut and test your microphone, then open Dictation.".into()
                     }
                     Err(e) => self.fail(e),
                 }
@@ -633,8 +682,7 @@ impl App {
                         "Text inserted"
                     }
                     .into();
-                    self.deadline = Some(Instant::now() + Duration::from_millis(580));
-                    SetTimer(self.main, 1, 60, None);
+                    self.dismiss();
                 } else {
                     self.fail("Could not verify insertion. Check the field before copying.".into())
                 }
@@ -644,6 +692,14 @@ impl App {
                 return;
             }
             Click(n) => self.click(n),
+        }
+        if self.preview
+            && !self.leaving
+            && matches!(old_stage, Review | Error) != matches!(self.stage, Review | Error)
+        {
+            let mut bounds = RECT::default();
+            GetWindowRect(self.hud, &mut bounds);
+            self.size_preview((bounds.left + bounds.right) / 2, bounds.bottom);
         }
         if old_stage != self.stage || self.s.failed {
             set(self.announcement, &self.status);
@@ -659,12 +715,18 @@ impl App {
     }
 
     unsafe fn click(&mut self, n: i32) {
+        self.capturing = false;
+        if n == 88 && !self.busy() {
+            self.capturing = true;
+            self.status = "Press A–Z, 0–9 or Space. Esc cancels.".into();
+            return;
+        }
         if n == 121 {
             self.status.clear();
             self.s.failed = false;
             return;
         }
-        if n == 99 {
+        if n == 99 || (n == 20 && self.stage == Demo) {
             emit(Cancel);
             return;
         }
@@ -1017,7 +1079,7 @@ unsafe fn tray(h: HWND, icon: HICON, action: u32) {
     data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     data.uCallbackMessage = TRAY;
     data.hIcon = icon;
-    let tip = wide("Svara   •   Ctrl + Alt + Space");
+    let tip = wide("Svara • Voice typing");
     data.szTip[..tip.len()].copy_from_slice(&tip);
     Shell_NotifyIconW(action, &data);
 }
@@ -1136,6 +1198,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
         }
         WM_ACTIVATE => refresh(h),
 
+        WM_TIMER if w == 3 => {
+            KillTimer(h, 3);
+            refresh(h);
+        }
         WM_TIMER if w == 2 => draw::animate_hover(h),
         WM_TIMER => emit(Tick),
         WM_PAINT => {
@@ -1281,14 +1347,13 @@ pub unsafe fn run() {
         WS_POPUP,
         0,
         0,
-        450,
-        160,
+        PILL_WIDTH,
+        PILL_HEIGHT,
         nil,
         nil,
         inst,
         nil,
     );
-    SetWindowRgn(hud, CreateRoundRectRgn(0, 0, 451, 161, 46, 46), 1);
     let rich = windows_sys::Win32::System::LibraryLoader::LoadLibraryW(w!("Msftedit.dll"));
     if rich.is_null() {
         MessageBoxW(
@@ -1401,6 +1466,7 @@ pub unsafe fn run() {
         hud,
         editor,
         comparison,
+        capturing: false,
         key,
         dict,
         variant,
@@ -1433,16 +1499,49 @@ pub unsafe fn run() {
         a.p.save();
     }
     a.check_devices();
-    a.page(0);
+    let setup = !connected;
+    let binding = a.p.binding;
+    if setup {
+        a.s.tab = 1;
+        a.page(3);
+    } else {
+        a.page(0);
+    }
     APP.with(|c| *c.borrow_mut() = Some(a));
     tray(main, icon, NIM_ADD);
-    hotkey::run(main as usize);
+    hotkey::run(main as usize, binding);
     ShowWindow(main, SW_SHOW);
     UpdateWindow(main);
     let mut msg = MSG::default();
-    SetFocus(editor);
+    SetFocus(if setup { key } else { editor });
     let mut hovered: HWND = null_mut();
     while GetMessageW(&mut msg, nil, 0, 0) > 0 {
+        if msg.message == WM_KEYDOWN
+            && APP.with(|c| {
+                let mut app = c.borrow_mut();
+                let Some(a) = app.as_mut() else { return false };
+                if !a.capturing {
+                    return false;
+                }
+                match msg.wParam {
+                    27 => {
+                        a.capturing = false;
+                        a.status.clear();
+                    }
+                    k @ (32 | 48..=57 | 65..=90) => {
+                        a.capturing = false;
+                        if !hotkey::bind(k as u8) {
+                            a.status = "Shortcut service unavailable.".into();
+                        }
+                    }
+                    _ => {}
+                }
+                refresh(main);
+                true
+            })
+        {
+            continue;
+        }
         if msg.message == WM_MOUSEMOVE && hovered != msg.hwnd {
             if !hovered.is_null() {
                 refresh(hovered)

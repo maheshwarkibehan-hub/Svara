@@ -44,10 +44,12 @@ pub fn key() -> Result<String, String> {
             .ok_or(MISSING.into())
     }
 }
+#[cfg(test)]
+static TEST_CONNECTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub fn connected() -> bool {
     #[cfg(test)]
     if crate::fixtures::active() {
-        return true;
+        return TEST_CONNECTED.load(std::sync::atomic::Ordering::SeqCst);
     }
     key().is_ok()
 }
@@ -64,6 +66,10 @@ pub fn disconnect() -> Result<(), String> {
 pub async fn connect_key(value: String) -> Result<(), String> {
     #[cfg(test)]
     if crate::fixtures::active() {
+        if value == "fixture-only" {
+            TEST_CONNECTED.store(true, std::sync::atomic::Ordering::SeqCst);
+            return Ok(());
+        }
         return Err("Fixture".into());
     }
     let k = value.trim();

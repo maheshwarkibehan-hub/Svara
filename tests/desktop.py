@@ -13,7 +13,7 @@ def settext(id,text):u.SendMessageW(control(id),12,0,text);wait()
 def get(id):
  b=c.create_unicode_buffer(200000);u.SendMessageW(control(id),13,len(b),b);return b.value
 def snap(n):
- wait();ImageGrab.grab(window=h).save(folder/(n+'.png'))
+ wait(.27);ImageGrab.grab(window=h).save(folder/(n+'.png'))
 def stats(n):
  p=psutil.Process(a.pid);m=p.memory_info();print(n,round(m.private/1048576,2),round(m.rss/1048576,2),len(p.children()),flush=True)
 def resize(x,y):
@@ -36,18 +36,28 @@ assert not u.FindWindowW('SvaraFixture06','Svara'),'Another test is running'
 a=subprocess.Popen([str(exe),'--ignored','fixtures::desktop','--nocapture'],env=dict(os.environ,SVARA_UI_TEST='1',SVARA_WAV=str(clip),LOCALAPPDATA=str(data)))
 try:
  wait(.65);h=u.FindWindowW('SvaraFixture06','Svara');assert h
+ assert 202 in visible() and 87 in visible()
+ snap('setup');settext(202,'fixture-only');click(30);wait(.4)
+ assert 88 in visible();click(88);key(88,68);wait(.2)
+ assert json.loads((data/'Svara/native.json').read_bytes())['binding']==68
+ click(88);key(88,32);wait(.2)
+ assert json.loads((data/'Svara/native.json').read_bytes())['binding']==32
+ click(10);print('PASS: setup, shortcut change and reset',flush=True)
  def press(id):u.SendMessageW(h,0x8151,id,0)
  typed=data/'typing.json'
  hud=u.FindWindowW('SvaraFixture06','Svara Preview')
  press(2);wait(.05);press(2);wait(.52)
  assert u.IsWindowVisible(hud) and not typed.exists()
- ImageGrab.grab(window=hud).save(folder/'headset.png')
+ live=ImageGrab.grab(window=hud);assert live.size==(96,30);live.save(folder/'headset.png')
  press(2);wait(.38)
  assert json.loads(typed.read_bytes())==[text(),True] and 'Ananya' in text()
  typed.unlink();wait(.8)
  press(2);wait(.34);press(3);wait(.52)
  assert not u.IsWindowVisible(hud) and not typed.exists()
  press(1);wait(.5);press(1);wait(.39)
+ assert json.loads(typed.read_bytes())==[text(),False]
+ typed.unlink();wait(.82)
+ press(1);wait(.5);u.SendMessageW(hud,514,0,48+(15<<16));wait(.39)
  assert json.loads(typed.read_bytes())==[text(),False]
  wait(.82);click(78);click(83)
  print('PASS: duplicate suppressed, second press finishes, Escape cancels, keyboard types',flush=True)
@@ -75,7 +85,8 @@ try:
  click(78);click(83);click(20);wait(.4);click(99);wait(.4);assert not text()
  click(14);snap('guide');click(13);click(70);click(34);click(35);click(33);click(36);snap('settings')
  click(37);wait(.4);hud=u.FindWindowW('SvaraFixture06','Svara Preview');assert u.IsWindowVisible(hud)
- ImageGrab.grab(window=hud).save(folder/'hud.png');u.PostMessageW(hud,514,0,417+(26<<16));wait(.4)
+ preview=ImageGrab.grab(window=hud);assert preview.size==(96,30);preview.save(folder/'hud.png')
+ u.PostMessageW(hud,514,0,48+(15<<16));wait(.4);assert not u.IsWindowVisible(hud)
  click(10);click(20);wait(.4);click(20);wait(.8);assert 'Anaya' in text();click(28);assert 'Ananya' in text();click(28)
  resize(800,640);snap('narrow');click(80);snap('menu');click(10)
  settext(201,'fail-fixture');click(22);wait(.55);assert 75 in visible();click(75);wait(.55);snap('error')

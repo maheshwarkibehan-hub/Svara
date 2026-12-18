@@ -41,13 +41,13 @@ pub(super) fn palette(dark: bool, hc: bool) -> Theme {
         } else {
             Theme {
                 paper: 0xfffefb,
-                nav: 0xf4f2ed,
+                nav: 0xf6f5f2,
                 ink: 0x222321,
                 dim: 0x62615d,
                 brand: 0xb63b19,
                 rule: 0xe4e1da,
                 live: 0xb42336,
-                soft: 0xf6e4da,
+                soft: 0xfce7da,
             }
         }
     }
@@ -81,7 +81,8 @@ pub unsafe fn button(d: &DRAWITEMSTRUCT) {
     let dc = d.hDC;
     let w = d.rcItem.right;
     let h = d.rcItem.bottom;
-    let c = Canvas {
+    let mut c = Canvas {
+        surface: Surface::begin(dc, w, h, 1),
         dc,
         hud: false,
         hover: 0,
@@ -142,42 +143,40 @@ pub unsafe fn button(d: &DRAWITEMSTRUCT) {
         t.ink
     };
     c.pad(rect(-1, -1, w + 3, h + 3), 0, bg);
-    c.pad(rect(0, 0, w + 1, h + 1), 7, color);
-    if active && !nav && t.paper == t.soft {
-        let b = CreateSolidBrush(rgb(t.ink));
-        FrameRect(dc, &d.rcItem, b);
-        DeleteObject(b);
-    }
+    c.pad(rect(0, 0, w, h), if primary { h / 2 } else { 9 }, color);
     if active && nav {
         c.pad(rect(0, h / 2 - 9, 3, 18), 1, t.brand);
     }
-    let label = if k == 7 || k == 8 || k == 12 {
+    if matches!(k, 15 | 16) {
+        let on = k == 16;
+        c.pad(
+            rect(w - 56, h / 2 - 11, 44, 22),
+            11,
+            if on { t.brand } else { t.dim },
+        );
+        c.pad(
+            rect(w - 53 + if on { 22 } else { 0 }, h / 2 - 8, 16, 16),
+            8,
+            t.paper,
+        );
+        c.text(
+            rect(4, 0, w - 68, h),
+            &item.label,
+            14,
+            500,
+            fg,
+            DT_VCENTER | DT_CENTER | DT_SINGLELINE,
+        );
+    }
+    let label = if matches!(k, 15 | 16) || k == 7 || k == 8 || k == 12 {
         ""
     } else {
         item.label.as_str()
     };
-    let left = matches!(k, 3 | 4 | 10 | 11 | 13 | 9);
+    let left = matches!(k, 14 | 3 | 4 | 10 | 11 | 13 | 9);
     let ico = !item.ico.is_empty();
     let mut x = if left { 12 } else { 0 };
     if ico {
-        let f = CreateFontW(
-            -17,
-            0,
-            0,
-            0,
-            400,
-            0,
-            0,
-            0,
-            DEFAULT_CHARSET as _,
-            0,
-            0,
-            CLEARTYPE_QUALITY as _,
-            0,
-            w!("Segoe Fluent Icons"),
-        );
-        let o = SelectObject(dc, f);
-        SetTextColor(dc, rgb(if active { t.brand } else { fg }));
         let at = if label.is_empty() {
             (w - 22) / 2
         } else if left {
@@ -185,15 +184,45 @@ pub unsafe fn button(d: &DRAWITEMSTRUCT) {
         } else {
             ((w - 22 - label.chars().count() as i32 * 7) / 2 - 6).max(5)
         };
-        DrawTextW(
-            dc,
-            wide(&item.ico).as_mut_ptr(),
-            -1,
-            &mut rect(at, 0, 22, h),
-            DT_VCENTER | DT_CENTER | DT_SINGLELINE,
-        );
-        SelectObject(dc, o);
-        DeleteObject(f);
+        if let Some(surface) = &c.surface {
+            let _ = surface.text(
+                rect(at, 0, 22, h),
+                &item.ico,
+                18,
+                400,
+                if active { t.brand } else { fg },
+                DT_VCENTER | DT_CENTER | DT_SINGLELINE,
+                true,
+            );
+        } else {
+            let f = CreateFontW(
+                -17,
+                0,
+                0,
+                0,
+                400,
+                0,
+                0,
+                0,
+                DEFAULT_CHARSET as _,
+                0,
+                0,
+                CLEARTYPE_QUALITY as _,
+                0,
+                w!("Segoe Fluent Icons"),
+            );
+            let o = SelectObject(dc, f);
+            SetTextColor(dc, rgb(if active { t.brand } else { fg }));
+            DrawTextW(
+                dc,
+                wide(&item.ico).as_mut_ptr(),
+                -1,
+                &mut rect(at, 0, 22, h),
+                DT_VCENTER | DT_CENTER | DT_SINGLELINE,
+            );
+            SelectObject(dc, o);
+            DeleteObject(f);
+        }
         x = if left { 42 } else { at + 27 };
     }
     if !label.is_empty() {
@@ -218,12 +247,28 @@ pub unsafe fn button(d: &DRAWITEMSTRUCT) {
                     h,
                 ),
                 label,
-                if k == 11 { 13 } else { 14 },
+                if h == 52 && primary {
+                    17
+                } else if k == 11 {
+                    13
+                } else {
+                    14
+                },
                 if active || primary || !left { 600 } else { 450 },
                 fg,
                 DT_SINGLELINE | DT_VCENTER | if left || ico { DT_LEFT } else { DT_CENTER },
             );
         }
+    }
+    if let Some(surface) = c.surface.take() {
+        if !surface.finish() {
+            refresh(d.hwndItem)
+        }
+    }
+    if active && !nav && t.paper == t.soft {
+        let b = CreateSolidBrush(rgb(t.ink));
+        FrameRect(dc, &d.rcItem, b);
+        DeleteObject(b);
     }
     if d.itemState & ODS_FOCUS != 0 {
         let r = rect(2, 2, w - 4, h - 4);
@@ -370,6 +415,14 @@ impl Page<'_> {
         } else {
             0
         };
+        if let Some(target) = &c.surface {
+            target.begin_page(
+                self.a.main,
+                (self.a.page, self.a.s.tab, self.a.stage as u8),
+                self.a.s.motion,
+                nav,
+            );
+        }
         let full = nav > 56;
         let page = self.a.page;
         let overlay = self.a.s.expanded && w < 900;
@@ -377,7 +430,7 @@ impl Page<'_> {
             c.pad(rect(-1, -1, nav + 1, h + 3), 0, t.nav);
             c.pad(rect(nav, 0, 1, h), 0, t.rule);
             if full {
-                DrawIconEx(c.dc, 21, 30, self.a.icon, 31, 31, 0, null_mut(), DI_NORMAL);
+                c.line(60, 26, 90, "Svara", 22, 650, t.ink);
             }
             self.b(
                 80,
@@ -497,9 +550,10 @@ impl Page<'_> {
         let c = self.c;
         let t = self.t;
         let compact = w < 718 || (self.a.p.lang == 1 && self.a.p.mode == 1);
-        let foot = h - if compact { 114 } else { 86 };
+        let base = h - if compact { 114 } else { 86 };
         let text = get(self.a.editor);
         let empty = text.is_empty() && self.a.s.doc.original.is_empty();
+        let foot = if empty { h - 86 } else { base };
         let title = if empty {
             "New dictation".into()
         } else {
@@ -560,64 +614,106 @@ impl Page<'_> {
                 self.b(26, r - 79, 68, 79, 32, "Rewrite", "", 0);
             }
         }
-        self.rule(111);
-        let top = if empty { 198 } else { 142 };
-        let mut edit_end = foot - 78;
+        let live = self.a.stage == Live;
         let editor = self.a.editor;
-        if empty && !self.a.busy() {
-            c.line(x, 137, w, "What would you like to write?", 27, 570, t.ink);
-            if h > 625 {
-                let info = if self.a.p.mode == 0 {
-                    "Speak in your own mix of languages. Keep the original script."
+        let edit_end = foot - 78;
+        let top = if empty {
+            let mid = x + w / 2;
+            let cy = 130 + (foot - 480).max(0) / 3;
+            let center = |y, label: &str, size, weight, color| {
+                c.text(
+                    rect(x, y, w, size + 14),
+                    label,
+                    size,
+                    weight,
+                    color,
+                    DT_CENTER | DT_SINGLELINE | DT_VCENTER,
+                )
+            };
+            // A still voice mark at rest, actual microphone levels while recording.
+            for (i, level) in self.a.s.meter.iter().enumerate() {
+                let distance = (i as f32 - 15.5).abs() / 16.;
+                let wave = if live {
+                    level.sqrt() * 32.
                 } else {
-                    EXAMPLES[self.a.p.mode]
+                    (1. - distance).powf(1.4) * (9. + 22. * (i as f32 * 0.83).sin().abs())
                 };
-                let mode = if self.a.p.mode == 0 {
-                    "Writing preference"
-                } else {
-                    "Writing example"
-                };
-                c.line(x, foot - 155, w, mode, 13, 600, t.brand);
-                c.line(x, foot - 130, w, info, 17, 400, t.ink);
-                edit_end -= 93;
+                let amp = 2 + wave as i32;
+                c.pad(
+                    rect(mid - 126 + i as i32 * 8, cy - amp, 5, 2 * amp),
+                    2,
+                    mix(
+                        if live { t.live } else { t.brand },
+                        t.paper,
+                        distance * 0.76,
+                    ),
+                );
             }
-            c.line(
-                x,
-                174,
-                w,
-                if !self.a.connected {
-                    "Type here, or connect Sarvam to dictate."
-                } else if PAUSES[self.a.p.pause] > 0 && hotkey::shortcut_ready() {
-                    "Ctrl + Alt + Space starts dictation. Stop speaking to finish."
+            let title = match self.a.stage {
+                Live => "Listening\u{2026}",
+                Import => "Importing audio\u{2026}",
+                _ if self.a.busy() => "Preparing your draft\u{2026}",
+                _ => "What would you like to write?",
+            };
+            center(cy + 40, title, 28, 600, t.ink);
+            let elapsed = self.a.started.elapsed().as_secs();
+ let hint=format!("{} to start and stop",self.a.p.shortcut());
+            let timer = format!("{:02}:{:02}", elapsed / 60, elapsed % 60);
+            center(
+                cy + 85,
+                if live {
+                    &timer
+                } else if self.a.busy() {
+                    "Please wait"
+                } else if !self.a.connected {
+                    "Connect Sarvam to dictate, or type below."
                 } else if hotkey::shortcut_ready() {
-                    "Press Ctrl + Alt + Space to start, then press again to stop."
+                    &hint
                 } else {
-                    "Select Record to begin. Select Stop when you finish."
+                    "Select Record to begin, then Stop to finish."
                 },
                 15,
                 400,
                 t.dim,
             );
-        }
-        if empty && self.a.busy() {
+            self.b(
+                20,
+                mid - 94,
+                cy + 131,
+                188,
+                52,
+                if live { "Stop" } else { "Record" },
+                if live { "\u{e71a}" } else { "\u{e720}" },
+                if live { 6 } else { 1 },
+            );
+            let top = cy + 242;
             c.line(
                 x,
-                137,
+                top - 34,
                 w,
-                if self.a.stage == Import {
-                    "Importing into a new document"
-                } else if self.a.stage == Live {
-                    "Listening…"
-                } else {
-                    "Preparing your draft…"
-                },
-                25,
-                580,
-                t.ink,
+                if live { "Live transcript" } else { "Type here" },
+                14,
+                600,
+                t.dim,
             );
+            c.pad(
+                rect(x - 14, top - 6, w + 28, edit_end - top + 14),
+                12,
+                t.rule,
+            );
+            c.pad(
+                rect(x - 13, top - 5, w + 26, edit_end - top + 12),
+                11,
+                t.paper,
+            );
+            top
+        } else {
+            self.rule(111);
+            142
+        };
+        if !(empty && live) {
+            self.edit(editor, rect(x, top, r - x, edit_end - top));
         }
-        let top = if empty { top + 16 } else { top };
-        self.edit(editor, rect(x, top, r - x, edit_end - top));
         let (a, b) = range(editor);
         let first = text
             .encode_utf16()
@@ -634,7 +730,7 @@ impl Page<'_> {
             first as isize,
         );
         let y = top + pos.y;
-        if y >= top && y < edit_end {
+        if !empty && y >= top && y < edit_end {
             c.pad(rect(x - 17, y + 5, 3, 22), 1, t.brand)
         }
         let sy = foot - 52;
@@ -678,19 +774,38 @@ impl Page<'_> {
                     .chars()
                     .rev()
                     .collect::<String>();
-                c.line(
-                    x,
-                    sy + 10,
-                    w - 115,
-                    if self.a.s.silent.is_some_and(|i| i.elapsed().as_secs() > 3) {
+                let silent = self.a.s.silent.is_some_and(|i| i.elapsed().as_secs() > 3);
+                if empty && live {
+                    let msg = if silent {
                         "No sound detected. Check input in Settings."
+                    } else if tail.trim().is_empty() {
+                        "Waiting for speech..."
                     } else {
                         &tail
-                    },
-                    14,
-                    400,
-                    t.dim,
-                );
+                    };
+                    c.text(
+                        rect(x, top + 4, w, edit_end - top - 4),
+                        msg,
+                        18,
+                        400,
+                        t.ink,
+                        DT_WORDBREAK,
+                    );
+                } else {
+                    c.line(
+                        x,
+                        sy + 10,
+                        w - 115,
+                        if silent {
+                            "No sound detected. Check input in Settings."
+                        } else {
+                            &tail
+                        },
+                        14,
+                        400,
+                        t.dim,
+                    );
+                }
             }
             if self.a.stage == Live && self.a.s.silent.is_some_and(|v| v.elapsed().as_secs() > 3) {
                 self.b(122, r - 215, sy, 120, 35, "Check input", "", 5)
@@ -767,59 +882,49 @@ impl Page<'_> {
             self.b(73, r - 124, sy - 5, 124, 34, "Privacy", "\u{e72e}", 0)
         }
         self.rule(foot);
-        let live = self.a.stage == Live;
         let by = foot + if compact { 10 } else { 20 };
-        self.b(
-            20,
-            x,
-            by,
-            174,
-            43,
-            if live {
-                "Stop"
-            } else if empty {
-                "Record"
-            } else {
-                "Continue dictation"
-            },
-            if live { "\u{e71a}" } else { "\u{e720}" },
-            if live {
-                6
-            } else if empty {
-                1
-            } else {
-                2
-            },
-        );
-        if live {
-            c.line(
-                x + 186,
+        if !empty {
+            self.b(
+                20,
+                x,
                 by,
-                84,
-                &format!(
-                    "{:02}:{:02}",
-                    self.a.started.elapsed().as_secs() / 60,
-                    self.a.started.elapsed().as_secs() % 60
-                ),
-                15,
-                600,
-                t.ink,
+                174,
+                43,
+                if live { "Stop" } else { "Continue dictation" },
+                if live { "\u{e71a}" } else { "\u{e720}" },
+                if live { 6 } else { 2 },
             );
-            self.meter(x + 186, by + 34, 2)
-        } else {
-            c.line(
-                x + 186,
-                by + 10,
-                130,
-                if hotkey::shortcut_ready() {
-                    "Ctrl + Alt + Space"
-                } else {
-                    "Shortcut busy"
-                },
-                13,
-                450,
-                t.dim,
-            );
+            if live {
+                c.line(
+                    x + 186,
+                    by,
+                    84,
+                    &format!(
+                        "{:02}:{:02}",
+                        self.a.started.elapsed().as_secs() / 60,
+                        self.a.started.elapsed().as_secs() % 60
+                    ),
+                    15,
+                    600,
+                    t.ink,
+                );
+                self.meter(x + 186, by + 34, 2)
+            } else {
+                let binding=self.a.p.shortcut();
+                c.line(
+                    x + 186,
+                    by + 10,
+                    130,
+                    if hotkey::shortcut_ready() {
+                        &binding
+                    } else {
+                        "Shortcut busy"
+                    },
+                    13,
+                    450,
+                    t.dim,
+                );
+            }
         }
         let out = MODES[self.a.p.mode];
         let input = INPUTS[self.a.p.lang];
@@ -828,17 +933,29 @@ impl Page<'_> {
             input,
             if self.a.p.mode == 0 { "As spoken" } else { out }
         );
-        let lx = if compact { x } else { x + 298 };
-        let ly = if compact { by + 51 } else { by };
+        let lx = if empty || compact { x } else { x + 298 };
+        let ly = if empty {
+            foot + 22
+        } else if compact {
+            by + 51
+        } else {
+            by
+        };
         self.b(
             25,
             lx,
             ly,
-            if compact { w - 181 } else { w - 438 },
+            if empty {
+                310
+            } else if compact {
+                w - 181
+            } else {
+                w - 438
+            },
             39,
             &line,
-            "",
-            0,
+            if empty { "\u{e8c1}" } else { "" },
+            if empty { 14 } else { 0 },
         );
         let mic = self
             .a
@@ -1120,7 +1237,7 @@ impl Page<'_> {
         let r = self.r;
         let w = r - x;
         let t = self.t;
-        self.heading("Settings");
+        self.heading(if !self.a.connected && self.a.s.tab==1 {"Connect Sarvam"}else{"Settings"});
         for (i, s) in [
             "Input & shortcuts",
             "Writing & privacy",
@@ -1183,7 +1300,8 @@ impl Page<'_> {
                         t.dim,
                     )
                 } else {
-                    self.label(240,if hotkey::shortcut_ready(){"Ctrl + Alt + Space     /     Press once to start and again to stop."}else{"Shortcut unavailable. Another app may have registered Ctrl + Alt + Space."});
+                    self.label(244, if self.a.capturing {"Press a letter, digit or Space"}else if hotkey::shortcut_ready(){"Change shortcut"}else{"Shortcut busy • choose another"});
+ self.b(88,r-225,235,225,35,&self.a.p.shortcut(),"",2);
                 }
                 let rows = [
                     (
@@ -1222,7 +1340,20 @@ impl Page<'_> {
                 for (i, (s, v, n)) in rows.iter().enumerate() {
                     let y = 282 + i as i32 * 48;
                     self.label(y + 4, s);
-                    self.b(*n, r - 225, y, 225, 35, v, "", 2)
+                    self.b(
+                        *n,
+                        r - 225,
+                        y,
+                        225,
+                        35,
+                        v,
+                        "",
+                        if *n == 32 {
+                            15 + self.a.p.remote as i32
+                        } else {
+                            2
+                        },
+                    )
                 }
                 self.c.line(
                     x,
@@ -1235,7 +1366,7 @@ impl Page<'_> {
                 );
             }
             1 => {
-                self.label(154,"Saaras v4 transcribes audio. Sarvam 105B Conversations edits and translates text.");
+                self.label(154,"1. Sign in at indus.sarvam.ai/key-management and create an API key.");
                 self.note(192,"Audio goes to Sarvam while recording or importing. Cloud edits send the chosen text. Svara saves no audio. Provider terms and usage charges apply.");
                 self.field(
                     self.a.key,
@@ -1247,7 +1378,7 @@ impl Page<'_> {
                     } else if self.a.connected {
                         "Sarvam key saved · enter a replacement"
                     } else {
-                        "Sarvam API key"
+                        "2. Paste your API key below and select Verify & save"
                     },
                 );
                 self.b(30, r - 243, 272, 147, 40, "Verify & save", "", 1);
@@ -1302,7 +1433,20 @@ impl Page<'_> {
                     if *n == 45 && self.a.s.high {
                         self.c.line(r - 220, y, 220, v, 15, 500, t.ink)
                     } else {
-                        self.b(*n, r - 220, y, 220, 38, v, "", 2)
+                        self.b(
+                            *n,
+                            r - 220,
+                            y,
+                            220,
+                            38,
+                            v,
+                            "",
+                            if *n == 45 {
+                                2
+                            } else {
+                                15 + (*v == "On") as i32
+                            },
+                        )
                     }
                 }
                 self.rule(414);
@@ -1430,8 +1574,9 @@ impl Page<'_> {
     }
     unsafe fn guide(&mut self) {
         self.heading("Quick guide");
+        let guide_hint=format!("{} starts and stops. Esc cancels.",self.a.p.shortcut());
         let shortcut = if hotkey::shortcut_ready() {
-            "Ctrl + Alt + Space starts and stops. New speech goes to the end of your draft. Esc cancels."
+            guide_hint.as_str()
         } else {
             "The shortcut is busy. Select Record and Stop instead. New words go to the end."
         };

@@ -1,4 +1,7 @@
 use super::*;
+#[path = "surface.rs"]
+mod surface;
+use surface::Surface;
 const INK: u32 = 0x211f1e;
 
 const PAPER: u32 = 0xffffff;
@@ -35,6 +38,7 @@ pub unsafe fn font(size: i32, weight: i32) -> HFONT {
     )
 }
 struct Canvas {
+    surface: Option<Surface>,
     dc: HDC,
     hud: bool,
     hover: i32,
@@ -42,6 +46,9 @@ struct Canvas {
 }
 impl Canvas {
     unsafe fn pad(&self, r: RECT, radius: i32, color: u32) {
+        if let Some(s) = &self.surface {
+            return s.pad(r, radius, color);
+        }
         let b = CreateSolidBrush(rgb(color));
         if radius == 0 {
             FillRect(self.dc, &r, b);
@@ -62,6 +69,10 @@ impl Canvas {
         DeleteObject(b);
     }
     unsafe fn text(&self, mut r: RECT, s: &str, size: i32, weight: i32, color: u32, flags: u32) {
+        if let Some(surface) = &self.surface {
+            let _ = surface.text(r, s, size, weight, color, flags, false);
+            return;
+        }
         let f = font(size, weight);
         let prev = SelectObject(self.dc, f);
         SetTextColor(self.dc, rgb(color));
@@ -95,7 +106,7 @@ impl Canvas {
         } else {
             bg
         };
-        self.pad(r, 11, color);
+        self.pad(r, (r.bottom - r.top) / 2, color);
         self.text(r, s, 14, 600, fg, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
         self.hits.push((self.hud, r, id));
     }
@@ -115,11 +126,13 @@ impl App {
         SetBkMode(dc, TRANSPARENT as _);
         SelectObject(dc, GetStockObject(NULL_PEN));
         let mut c = Canvas {
+            surface: Surface::begin(dc, w, hgt, if hud { 2 } else { 0 }),
             dc,
             hud,
             hover: self.hover,
             hits: vec![],
         };
+        let mut logo = None;
         if hud {
             self.preview_ui(&mut c)
         } else {
@@ -175,11 +188,29 @@ impl App {
                 ids: vec![],
             };
             page.layout();
+            if page.a.s.expanded || w >= 1200 && !page.a.s.collapsed {
+                logo = Some((21, 30, 31))
+            }
             let ids = page.ids;
             for id in self.s.actions.iter().filter(|id| !ids.contains(id)) {
                 show(*id as HWND, false)
             }
             self.s.actions = ids;
+        }
+        if let Some(surface) = c.surface.take() {
+            if hud && matches!(self.stage, Review | Error) {
+                logo = Some((18, 16, 26))
+            }
+            if !surface.finish() {
+                refresh(h);
+                SelectObject(dc, old);
+                DeleteObject(bmp);
+                DeleteDC(dc);
+                return;
+            }
+        }
+        if let Some((x, y, size)) = logo {
+            DrawIconEx(dc, x, y, self.icon, size, size, 0, null_mut(), DI_NORMAL);
         }
         self.hits.retain(|x| x.0 != hud);
         self.hits.extend(c.hits);
@@ -190,124 +221,66 @@ impl App {
     }
     unsafe fn preview_ui(&self, c: &mut Canvas) {
         c.pad(rect(-1, -1, 453, 163), 0, INK);
-        let dt = (self.slide.elapsed().as_secs_f32() / 0.16).min(1.);
-        let y = (if !self.s.motion {
-            0.
-        } else if self.leaving {
-            dt * dt
-        } else {
-            (1. - dt).powi(3)
-        } * 17.) as i32;
-        SetViewportOrgEx(c.dc, 0, y, null_mut());
-        DrawIconEx(c.dc, 18, 16, self.icon, 26, 26, 0, null_mut(), DI_NORMAL);
+        if !matches!(self.stage, Review | Error) {
+            let t = self.transition_time();
+            let travel = |t: f32| {
+                if self.leaving {
+                    10. * t * t
+                } else {
+                    10. * surface::spring(t)
+                }
+            };
+            let y = travel(t);
+            let blur = if t >= 1. {
+                0.
+            } else {
+                (travel((t - 0.055).max(0.)) - y).abs() * 1.6
+            };
+            let live = self.stage == Live;
+            if matches!(self.stage, Live | Demo) && !self.leaving {
+                c.hits.push((true, rect(0, 0, PILL_WIDTH, PILL_HEIGHT), 20));
+            }
+            for (i, pair) in self.s.meter.chunks_exact(2).enumerate() {
+                let amp = match self.stage {
+                    Demo => [0, 2, 4, 2, 6, 8, 4, 6, 5, 2, 5, 4, 1, 3, 1, 0][i],
+                    _ if live => (pair[0].max(pair[1]).clamp(0., 1.).sqrt() * 9.) as i32,
+                    _ => 0,
+                };
+                let bar = rect(16 + i as i32 * 4, 13 - amp, 3, 4 + amp * 2);
+                let color = if c.hover == 20 { 0xffc4a4 } else { 0xff9870 };
+                if let Some(target) = &c.surface {
+                    target.wave(bar, color, y, blur)
+                } else {
+                    c.pad(bar, 1, color)
+                }
+            }
+            return;
+        }
+        if c.surface.is_none() {
+            DrawIconEx(c.dc, 18, 16, self.icon, 26, 26, 0, null_mut(), DI_NORMAL);
+        }
         let title = match self.stage {
-            Demo => "Preview only",
             Review if !self.target => "Saved in Svara editor",
             Review => MODES[self.p.mode],
-            Error => "Check Svara",
-            Live if self.remaining > 0 => "Still listening…",
-            _ => &self.status,
+            _ => "Check Svara",
         };
         c.line(54, 14, 294, title, 17, 650, PAPER);
-        if let Some(d) = self.deadline.filter(|_| self.stage == Demo) {
-            c.line(
-                346,
-                16,
-                50,
-                &format!(
-                    "{:.1}s",
-                    d.saturating_duration_since(Instant::now()).as_secs_f32()
-                ),
-                14,
-                600,
-                0xffac88,
-            );
-        }
-        c.btn(99, rect(399, 11, 36, 32), "×", 0x433f3a, PAPER);
-        if matches!(self.stage, Live | Demo) {
-            if self.stage == Live {
-                for (i, v) in self.s.meter.iter().enumerate() {
-                    let a = (v.sqrt() * 18.) as i32;
-                    c.pad(rect(25 + i as i32 * 5, 78 - a, 2, a * 2 + 1), 1, 0xff9870);
-                }
-                c.line(
-                    206,
-                    64,
-                    225,
-                    &format!(
-                        "{}:{:02}    {}",
-                        self.started.elapsed().as_secs() / 60,
-                        self.started.elapsed().as_secs() % 60,
-                        if self.target {
-                            self.s.destination.as_str()
-                        } else {
-                            "Svara editor"
-                        }
-                    ),
-                    14,
-                    500,
-                    PAPER,
-                );
+        c.btn(99, rect(399, 11, 36, 32), "\u{d7}", 0x433f3a, PAPER);
+        c.text(
+            rect(23, 48, 402, 56),
+            if self.stage == Error {
+                &self.status
             } else {
-                c.line(
-                    23,
-                    65,
-                    400,
-                    "Stop speaking or tap again to finish.",
-                    16,
-                    400,
-                    PAPER,
-                );
-            }
-            c.line(
-                23,
-                115,
-                290,
-                if self.stage == Demo {
-                    "No audio or network used"
-                } else if self.remote {
-                    "Tap again to finish   ·   Esc to cancel"
-                } else {
-                    "Esc to cancel"
-                },
-                14,
-                500,
-                0xd7d1cb,
-            );
-            if self.stage == Live {
-                c.btn(20, rect(344, 111, 86, 35), "Stop", PAPER, INK)
-            }
-        } else if matches!(self.stage, Review | Error) {
-            c.text(
-                rect(23, 48, 402, 56),
-                if self.stage == Error {
-                    &self.status
-                } else {
-                    &self.result
-                },
-                14,
-                450,
-                PAPER,
-                DT_WORDBREAK,
-            );
-            c.btn(90, rect(21, 111, 122, 35), "Open editor", LIGHT, INK);
-            if self.target && self.stage == Review {
-                c.btn(91, rect(325, 111, 104, 35), "Insert", BRAND, PAPER)
-            }
-        } else {
-            c.line(
-                23,
-                70,
-                395,
-                if self.stage == Sent {
-                    "Done"
-                } else {
-                    "Sarvam AI"
-                },
-                16,
-                500,
-                0xffb491,
-            );
+                &self.result
+            },
+            14,
+            450,
+            PAPER,
+            DT_WORDBREAK,
+        );
+        c.btn(90, rect(21, 111, 122, 35), "Open editor", LIGHT, INK);
+        if self.target && self.stage == Review {
+            c.btn(91, rect(325, 111, 104, 35), "Insert", BRAND, PAPER)
         }
     }
 }
